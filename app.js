@@ -1,0 +1,717 @@
+'use strict';
+/* 오희마블 재고관리 - 모바일 앱 (Supabase 클라우드 & 로컬 서버 공용)
+ * 기능: 실시간 카메라 QR 스캔으로 출고 · 입고 · 재고확인 · 재고조사 빠르게 처리
+ */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => (Number(n) || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+const num = (v) => Number(String(v ?? '').replace(/,/g, '').trim()) || 0;
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const spec = (s) => [s.specT ? s.specT + 'T' : '', s.specW || s.specL ? `${s.specW || '-'}×${s.specL || '-'}` : ''].filter(Boolean).join(' · ') || '-';
+const keyOfRow = (r) => [r.itemCode, r.specT, r.specW, r.specL, r.location, r.lot].map(x => String(x ?? '').trim()).join('|');
+const ROLE = { admin: '관리자', staff: '직원', field: '외부작업자' };
+const LEVEL = { field: 1, staff: 2, admin: 3 };
+
+const store = {
+  get(k, d = '') { try { return localStorage.getItem('ohm.' + k) ?? d; } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem('ohm.' + k, v); } catch (_) {} },
+  del(k) { try { localStorage.removeItem('ohm.' + k); } catch (_) {} }
+};
+
+let META = null;       // { user, company, partners, sites, locations, finishes }
+let cart = [];
+try { cart = JSON.parse(localStorage.getItem('ohm.cart') || '[]'); } catch (_) { cart = []; }
+const saveCart = () => { try { localStorage.setItem('ohm.cart', JSON.stringify(cart)); } catch (_) {} };
+let lastTab = 'pgScan';
+let scanMode = 'out';  // 'out' | 'in' | 'check' | 'count'
+
+// ---------- Supabase 연결 설정 로드 (URL 해시 > localStorage > config.js) ----------
+function initSupabaseConfig() {
+  const hash = String(location.hash || '').replace(/^#/, '');
+  if (hash) {
+    const sp = new URLSearchParams(hash);
+    const sb = sp.get('sb'), key = sp.get('key');
+    if (sb && key) {
+      store.set('sbUrl', sb.trim().replace(/\/+$/, ''));
+      store.set('sbKey', key.trim());
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+      toast('Supabase 연결이 자동 설정되었습니다');
+    }
+  }
+}
+function getSbConfig() {
+  const pre = window.QRALITY_CONFIG || {};
+  const url = (store.get('sbUrl') || pre.supabaseUrl || '').trim().replace(/\/+$/, '');
+  const key = (store.get('sbKey') || pre.supabaseKey || '').trim();
+  return { url, key, enabled: !!(url && key) };
+}
+function updateConnBadge() {
+  const sb = getSbConfig();
+  const el = $('#connBadge');
+  if (!el) return;
+  if (sb.enabled) {
+    el.className = 'conn-badge ok';
+    el.textContent = 'Supabase 클라우드 연결됨';
+  } else {
+    el.className = 'conn-badge';
+    el.textContent = '로컬 서버 모드 (Supabase 사용 시 아래에서 설정)';
+  }
+  if ($('#cfgSbUrl')) $('#cfgSbUrl').value = sb.url;
+  if ($('#cfgSbKey')) $('#cfgSbKey').value = sb.key;
+}
+
+// ---------- 알림 / 소리 / 진동 ----------
+function toast(msg, err) {
+  const d = document.createElement('div');
+  d.className = 'toast' + (err ? ' err' : '');
+  d.textContent = msg;
+  $('#toast').appendChild(d);
+  setTimeout(() => d.remove(), err ? 3800 : 2200);
+}
+function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (_) {} }
+function beep(ok = true) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ac = new AC(), o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = ok ? 920 : 240;
+    g.gain.value = 0.08;
+    o.connect(g); g.connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + (ok ? 0.08 : 0.2));
+    o.onended = () => ac.close();
+  } catch (_) {}
+}
+
+// ---------- RPC 호출 (Supabase 직접 호출 또는 로컬 /api/rpc) ----------
+async function rpc(fn, ...args) {
+  const sb = getSbConfig();
+  if (sb.enabled) {
+    let res;
+    try {
+      res = await fetch(sb.url + '/rest/v1/rpc/qrality_rpc', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: sb.key,
+          Authorization: 'Bearer ' + sb.key
+        },
+        body: JSON.stringify({ p_token: store.get('token') || '', p_fn: fn, p_args: args })
+      });
+    } catch (_) {
+      throw new Error('Supabase 서버에 연결할 수 없습니다. 인터넷 연결과 주소를 확인하세요.');
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = String((body && (body.message || body.error)) || '');
+      if (msg.startsWith('AUTH_EXPIRED:')) {
+        logout(true);
+        throw new Error(msg.slice('AUTH_EXPIRED:'.length));
+      }
+      if (res.status === 401 || res.status === 403) throw new Error('Supabase API Key를 확인하세요.');
+      throw new Error(msg || '오류가 발생했습니다 (' + res.status + ')');
+    }
+    return body;
+  }
+
+  let res;
+  try {
+    res = await fetch('/api/rpc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.get('token') },
+      body: JSON.stringify({ fn, args })
+    });
+  } catch (_) {
+    throw new Error('서버에 연결할 수 없습니다. 로그인 화면에서 Supabase 연결 설정을 확인하세요.');
+  }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 401) { logout(true); throw new Error(body.error || '다시 로그인하세요.'); }
+  if (!res.ok) throw new Error(body.error || '오류가 발생했습니다 (' + res.status + ')');
+  return body.result;
+}
+
+// ---------- 화면 전환 ----------
+function show(page) {
+  if (page !== 'pgScan') stopLiveCam();
+  $$('.page').forEach(p => p.classList.toggle('hidden', p.id !== page));
+  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === page || (b.dataset.tab === lastTab && !['pgScan', 'pgStock', 'pgMine'].includes(page))));
+  window.scrollTo(0, 0);
+}
+function tab(page) {
+  lastTab = page;
+  show(page);
+  if (page === 'pgStock') loadStock();
+  if (page === 'pgMine') loadMine();
+}
+
+// ---------- 모드 전환 (출고 / 입고 / 재고확인 / 재고조사) ----------
+const MODE_META = {
+  out:   { title: '실시간 QR 출고 스캔', sub: 'QR을 비추면 출고 목록에 연속으로 담깁니다', hint: '[출고] QR을 비추면 목록에 자동 추가', cls: '' },
+  in:    { title: '실시간 QR 입고 스캔', sub: 'QR을 비추면 품목·위치가 자동으로 채워집니다', hint: '[입고] 자재 QR을 비추세요', cls: 'mode-in' },
+  check: { title: '실시간 QR 재고확인', sub: 'QR을 비추면 현재 수량·위치를 바로 보여줍니다', hint: '[재고확인] 자재 QR을 비추세요', cls: 'mode-check' },
+  count: { title: '실시간 QR 재고조사', sub: 'QR을 비추고 실사수량만 입력해 빠르게 저장', hint: '[재고조사] 실사할 자재 QR을 비추세요', cls: 'mode-count' }
+};
+function setMode(m) {
+  if ((m === 'in' || m === 'count') && META && LEVEL[META.user.role] < LEVEL.staff) {
+    return toast('입고·재고조사는 직원 이상 권한이 필요합니다', true);
+  }
+  scanMode = m;
+  $$('#modeBar button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  const mm = MODE_META[m];
+  const cta = $('#btnStartCam');
+  cta.className = 'scan-cta ' + mm.cls;
+  $('#scanTitle').textContent = (m === 'out' && cart.length) ? '다음 QR 스캔 (출고)' : mm.title;
+  $('#scanSub').textContent = mm.sub;
+  $('#camModeHint').textContent = mm.hint;
+  $('#scanStatus').innerHTML = '';
+  $('#workBox').innerHTML = '';
+  $('#cartBox').classList.toggle('hidden', m !== 'out');
+  if (m === 'out') drawCart();
+}
+
+// ---------- 로그인 ----------
+async function start() {
+  initSupabaseConfig();
+  updateConnBadge();
+  if (!store.get('token')) return showLogin();
+  try {
+    META = await rpc('mobileMeta');
+    enterApp();
+  } catch (e) {
+    showLogin(e.message);
+  }
+}
+function showLogin(msg = '') {
+  stopLiveCam();
+  updateConnBadge();
+  $('#scrApp').classList.add('hidden');
+  $('#scrLogin').classList.remove('hidden');
+  $('#lId').value = store.get('lastId');
+  $('#lMsg').textContent = msg && !/로그인/.test(msg) ? msg : '';
+}
+function enterApp() {
+  $('#scrLogin').classList.add('hidden');
+  $('#scrApp').classList.remove('hidden');
+  $('#uName').textContent = META.user.name;
+  $('#uRole').textContent = ROLE[META.user.role] || '';
+  if (store.get('cartOwner') !== META.user.loginId) { cart = []; saveCart(); store.set('cartOwner', META.user.loginId); }
+  const canStaff = LEVEL[META.user.role] >= LEVEL.staff;
+  $$('#modeBar button').forEach(b => {
+    if (b.dataset.mode === 'in' || b.dataset.mode === 'count') b.disabled = !canStaff;
+  });
+  tab('pgScan');
+  setMode('out');
+}
+function logout(silent) {
+  stopLiveCam();
+  if (!silent) rpc('logout').catch(() => {});
+  store.del('token');
+  META = null;
+  showLogin();
+}
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = $('#lId').value.trim(), pw = $('#lPw').value;
+  if (!id || !pw) { $('#lMsg').textContent = '아이디와 비밀번호를 입력하세요.'; return; }
+  $('#lMsg').textContent = '';
+  try {
+    const r = await rpc('login', id, pw, 'mobile');
+    if (!r.ok) { $('#lMsg').textContent = r.msg; return; }
+    store.set('token', r.token);
+    store.set('lastId', id);
+    $('#lPw').value = '';
+    META = await rpc('mobileMeta');
+    enterApp();
+  } catch (err) { $('#lMsg').textContent = err.message; }
+});
+$('#btnSaveSb').onclick = () => {
+  const u = $('#cfgSbUrl').value.trim().replace(/\/+$/, '');
+  const k = $('#cfgSbKey').value.trim();
+  if (!u || !k) return toast('Supabase URL과 API Key를 모두 입력하세요', true);
+  store.set('sbUrl', u);
+  store.set('sbKey', k);
+  updateConnBadge();
+  $('#sbCfgBox').open = false;
+  toast('Supabase 연결을 저장했습니다');
+};
+$('#btnClearSb').onclick = () => {
+  store.del('sbUrl'); store.del('sbKey');
+  updateConnBadge();
+  toast('연결 설정을 초기화했습니다');
+};
+$('#btnLogout').onclick = () => { if (confirm('로그아웃할까요?')) logout(); };
+$$('.tabs button').forEach(b => b.onclick = () => tab(b.dataset.tab));
+$$('#modeBar button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+// ---------- 실시간 카메라 QR 스캐너 ----------
+let camStream = null;
+let camTimer = null;
+let camBusy = false;
+let lastScanText = '';
+let lastScanAt = 0;
+let detector = null;
+if ('BarcodeDetector' in window) {
+  try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (_) {}
+}
+
+async function startLiveCam() {
+  if (camStream) return;
+  if (!window.isSecureContext) {
+    $('#scanStatus').innerHTML = '<div class="notice err">실시간 카메라는 <b>https://</b> 주소로 접속해야 켜집니다.<br/>지금은 ' + esc(location.protocol) + '// 주소라 폰이 카메라를 막고 있습니다.<br/><small>지금은 아래 [사진 찍어서 QR 읽기]를 쓰거나, https 주소로 접속하세요.</small></div>';
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('#scanStatus').innerHTML = '<div class="notice err">이 브라우저는 실시간 카메라를 지원하지 않습니다.<br/><small>카카오톡 등 앱 안의 브라우저라면 크롬(안드로이드)이나 사파리(아이폰)로 열어 주세요.</small></div>';
+    return;
+  }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    const v = $('#camVideo');
+    v.srcObject = camStream;
+    await v.play();
+    $('#liveCamWrap').classList.remove('hidden');
+    $('#scanActions').classList.add('hidden');
+    camTimer = setInterval(scanVideoFrame, 160);
+  } catch (e) {
+    toast('카메라 권한이 없거나 HTTPS 연결이 필요합니다. 아래 [사진 찍어서 QR 읽기]를 이용하세요.', true);
+  }
+}
+
+function stopLiveCam() {
+  if (camTimer) { clearInterval(camTimer); camTimer = null; }
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  const v = $('#camVideo');
+  if (v) v.srcObject = null;
+  $('#liveCamWrap')?.classList.add('hidden');
+  $('#scanActions')?.classList.remove('hidden');
+}
+
+async function scanVideoFrame() {
+  if (camBusy || !camStream) return;
+  const v = $('#camVideo');
+  if (!v || v.readyState < 2 || !v.videoWidth) return;
+  camBusy = true;
+  try {
+    let text = '';
+    if (detector) {
+      const codes = await detector.detect(v).catch(() => []);
+      if (codes && codes.length) text = codes[0].rawValue || '';
+    }
+    if (!text) {
+      const cv = $('#cv');
+      const scale = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+      const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(v, 0, 0, w, h);
+      const img = ctx.getImageData(0, 0, w, h);
+      const r = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+      if (r && r.data) text = r.data;
+    }
+    if (text) {
+      const now = Date.now();
+      // 같은 QR은 화면에서 1.2초 이상 사라졌다가 다시 비출 때만 재인식 (계속 비추고 있으면 무시)
+      const same = text === lastScanText && now - lastScanAt < 1200;
+      lastScanText = text;
+      lastScanAt = now;
+      if (same) return;
+      // 출고 모드는 연속 스캔을 위해 카메라 유지, 입고/확인/실사는 입력 편의를 위해 일시 중지
+      if (scanMode !== 'out') stopLiveCam();
+      await lookup(text);
+    }
+  } finally {
+    camBusy = false;
+  }
+}
+
+$('#btnStartCam').onclick = startLiveCam;
+$('#btnStopCam').onclick = stopLiveCam;
+
+// ---------- 사진 찍어 QR 인식 (폴백) ----------
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('사진을 열 수 없습니다.')); };
+    img.src = url;
+  });
+}
+async function decode(img) {
+  // 안드로이드 크롬 등은 폰 내장 QR 인식기가 훨씬 강력함
+  if (detector) {
+    try { const c = await detector.detect(img); if (c && c.length && c[0].rawValue) return c[0].rawValue; } catch (_) {}
+  }
+  const cv = $('#cv');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const W = img.naturalWidth, H = img.naturalHeight;
+  // 사진 전체 → 가운데 60% → 가운데 35% 확대 순서로 시도 (멀리서 찍어 QR이 작게 나온 경우 대응)
+  for (const crop of [1, 0.6, 0.35]) {
+    const cw = W * crop, ch = H * crop, sx = (W - cw) / 2, sy = (H - ch) / 2;
+    for (const max of [1000, 1600, 2200]) {
+      const scale = Math.min(1, max / Math.max(cw, ch));
+      const w = Math.round(cw * scale), h = Math.round(ch * scale);
+      cv.width = w; cv.height = h;
+      ctx.drawImage(img, sx, sy, cw, ch, 0, 0, w, h);
+      const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (r && r.data) return r.data;
+    }
+    await new Promise(r => setTimeout(r, 0));
+  }
+  return null;
+}
+$('#camInput').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const st = $('#scanStatus');
+  st.innerHTML = '<div class="notice info"><span class="spin"></span>QR을 읽는 중입니다...</div>';
+  try {
+    const img = await loadImage(file);
+    await new Promise(r => setTimeout(r, 30));
+    const text = await decode(img);
+    if (!text) {
+      vibrate([80, 60, 80]); beep(false);
+      st.innerHTML = '<div class="notice err">사진에서 QR을 찾지 못했습니다.<br/>QR을 <b>사진 가운데</b>에 두고 가까이서 다시 찍어주세요.<br/><small>모니터 화면보다 출력한 라벨이 잘 읽힙니다. 급하면 아래 [코드 직접 입력]을 쓰세요.</small></div>';
+      return;
+    }
+    await lookup(text);
+  } catch (err) {
+    st.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+  }
+});
+$('#codeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = $('#codeInput').value.trim();
+  if (!v) return;
+  await lookup(v);
+});
+
+// ---------- 스캔 결과 분기 (출고 / 입고 / 재고확인 / 재고조사) ----------
+const itemHtml = (s, i) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${esc(s.itemCode)} · ${esc(spec(s))}</span><span>${esc(s.location)}${s.lot ? ' · Lot ' + esc(s.lot) : ''}</span></div><div class="q">${fmt(s.qty)}<small>${esc(s.unit || 'EA')}</small></div></div>`;
+
+async function lookup(text) {
+  const st = $('#scanStatus');
+  st.innerHTML = '<div class="notice info"><span class="spin"></span>재고를 확인하는 중...</div>';
+  try {
+    const r = await rpc('scanLookup', text);
+    $('#codeInput').value = '';
+
+    // 입고 모드는 현재 재고가 0이어도 QR/품목 마스터 정보로 바로 입고 가능
+    if (scanMode === 'in') {
+      const base = (r.hits && r.hits[0]) || null;
+      const p = r.parsed || {};
+      const it = r.item || {};
+      const code = (base && base.itemCode) || p.code || it.code || '';
+      if (!code) {
+        vibrate([80, 60, 80]); beep(false);
+        st.innerHTML = `<div class="notice err">등록된 품목을 찾을 수 없습니다.<br/><small>${esc(text.slice(0, 60))}</small></div>`;
+        return;
+      }
+      vibrate(60); beep(true);
+      st.innerHTML = '';
+      return renderInboundForm({
+        itemCode: code,
+        itemName: (base && base.itemName) || it.name || p.name || code,
+        category: (base && base.category) || it.category || '',
+        specT: (base && base.specT) || it.specT || '',
+        specW: (base && base.specW) || it.specW || '',
+        specL: (base && base.specL) || it.specL || '',
+        finish: (base && base.finish) || '',
+        location: p.loc || (base && base.location) || ((META.locations || [])[0] || ''),
+        lot: p.lot || (base && base.lot) || '',
+        curQty: base ? base.qty : 0,
+        unit: (base && base.unit) || it.unit || 'EA'
+      });
+    }
+
+    if (!r.hits || !r.hits.length) {
+      vibrate([80, 60, 80]); beep(false);
+      st.innerHTML = `<div class="notice err">현재 재고가 없습니다.<br/><small>${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</small></div>`;
+      return;
+    }
+    vibrate(60); beep(true);
+    st.innerHTML = '';
+
+    if (r.hits.length === 1) return handleStockPick(r.hits[0]);
+    st.innerHTML = `<div class="card"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i)).join('')}</div></div>`;
+    $$('[data-i]', st).forEach(el => el.onclick = () => { st.innerHTML = ''; handleStockPick(r.hits[Number(el.dataset.i)]); });
+  } catch (err) {
+    beep(false);
+    st.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+  }
+}
+
+function handleStockPick(s) {
+  if (scanMode === 'out') return addToCart(s);
+  if (scanMode === 'check') return renderStockCheck(s);
+  if (scanMode === 'count') return renderCountForm(s);
+  if (scanMode === 'in') return renderInboundForm({ ...s, curQty: s.qty });
+}
+
+// ---------- 모드 2: QR 재고확인 ----------
+function renderStockCheck(s) {
+  const canStaff = META && LEVEL[META.user.role] >= LEVEL.staff;
+  $('#workBox').innerHTML = `<div class="hero">
+    <h2>${esc(s.itemName)}</h2>
+    <div class="sub">${esc(s.itemCode)} · ${esc(s.category || '-')}</div>
+    <div class="remain"><span>현재 재고</span><b>${fmt(s.qty)} <small style="font-size:15px">${esc(s.unit || 'EA')}</small></b></div>
+    <div class="kv">
+      <div><span>위치</span><b>${esc(s.location || '-')}</b></div>
+      <div><span>Lot</span><b>${esc(s.lot || '-')}</b></div>
+      <div><span>규격</span><b>${esc(spec(s))}</b></div>
+      <div><span>마감 / 면적</span><b>${esc(s.finish || '-')} · ${fmt(s.area)} ㎡</b></div>
+    </div>
+    <div class="quick-acts">
+      <button type="button" class="btn primary" id="qaOut">출고 담기</button>
+      ${canStaff ? '<button type="button" class="btn" id="qaIn">입고</button><button type="button" class="btn" id="qaCnt">재고조사</button>' : ''}
+    </div>
+  </div>`;
+  $('#qaOut').onclick = () => { setMode('out'); addToCart(s); };
+  if ($('#qaIn')) $('#qaIn').onclick = () => { setMode('in'); renderInboundForm({ ...s, curQty: s.qty }); };
+  if ($('#qaCnt')) $('#qaCnt').onclick = () => { setMode('count'); renderCountForm(s); };
+}
+
+// ---------- 모드 3: QR 입고 ----------
+function renderInboundForm(d) {
+  const locs = (META && META.locations) || [];
+  const fins = (META && META.finishes) || [];
+  $('#workBox').innerHTML = `<div class="card">
+    <div class="card-t">QR 빠른 입고</div>
+    <div style="margin-bottom:12px">
+      <b style="font-size:17px">${esc(d.itemName)}</b>
+      <div class="muted" style="font-size:13px">${esc(d.itemCode)} · ${esc(spec(d))}${d.curQty ? ` · 현재 잔량 ${fmt(d.curQty)} ${esc(d.unit || 'EA')}` : ''}</div>
+    </div>
+    <label class="fld">입고 수량 <span class="req">*</span>
+      <div class="stepper">
+        <button type="button" id="inDec">−</button>
+        <input id="inQty" type="number" inputmode="decimal" value="1" />
+        <button type="button" id="inInc">+</button>
+      </div>
+    </label>
+    <label class="fld">입고 위치 <span class="req">*</span>
+      <select id="inLoc">${locs.map(l => `<option value="${esc(l)}" ${l === d.location ? 'selected' : ''}>${esc(l)}</option>`).join('')}${d.location && !locs.includes(d.location) ? `<option value="${esc(d.location)}" selected>${esc(d.location)}</option>` : ''}</select>
+    </label>
+    <div class="row">
+      <label class="fld" style="flex:1">Lot<input id="inLot" value="${esc(d.lot || '')}" placeholder="선택" /></label>
+      <label class="fld" style="flex:1">마감<input id="inFin" list="dlFin" value="${esc(d.finish || '')}" placeholder="선택" /><datalist id="dlFin">${fins.map(f => `<option value="${esc(f)}"></option>`).join('')}</datalist></label>
+    </div>
+    <label class="fld">메모<input id="inMemo" placeholder="입고 비고 (선택)" /></label>
+    <button type="button" class="btn primary big" id="btnDoIn" style="background:var(--green);border-color:var(--green)">입고 저장</button>
+  </div>`;
+  $('#inDec').onclick = () => { $('#inQty').value = Math.max(1, num($('#inQty').value) - 1); };
+  $('#inInc').onclick = () => { $('#inQty').value = num($('#inQty').value) + 1; };
+  $('#btnDoIn').onclick = async () => {
+    const qty = num($('#inQty').value);
+    if (qty <= 0) return toast('입고 수량을 입력하세요', true);
+    const btn = $('#btnDoIn');
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>저장 중...';
+    try {
+      const res = await rpc('mobileInbound', {
+        itemCode: d.itemCode, itemName: d.itemName, category: d.category,
+        specT: d.specT, specW: d.specW, specL: d.specL,
+        finish: $('#inFin').value.trim(), location: $('#inLoc').value,
+        lot: $('#inLot').value.trim(), qty, memo: $('#inMemo').value.trim()
+      });
+      vibrate(100); beep(true);
+      toast(`입고 완료: ${res.itemName} +${fmt(res.qty)} (잔량 ${fmt(res.remain)})`);
+      $('#workBox').innerHTML = `<div class="notice info">입고 완료 (승인 대기): <b>${esc(res.itemName)}</b> +${fmt(res.qty)} → 현재 잔량 <b>${fmt(res.remain)}</b></div>`;
+    } catch (e) {
+      beep(false); toast(e.message, true);
+      btn.disabled = false; btn.textContent = '입고 저장';
+    }
+  };
+}
+
+// ---------- 모드 4: QR 재고조사 (실사) ----------
+function renderCountForm(s) {
+  const isAdm = META && META.user.role === 'admin';
+  $('#workBox').innerHTML = `<div class="card">
+    <div class="card-t">QR 재고조사 (실사)</div>
+    <div style="margin-bottom:12px">
+      <b style="font-size:17px">${esc(s.itemName)}</b>
+      <div class="muted" style="font-size:13px">${esc(s.itemCode)} · ${esc(s.location)}${s.lot ? ' · Lot ' + esc(s.lot) : ''}</div>
+    </div>
+    <div class="diff-box">
+      <span>전산 재고: <b>${fmt(s.qty)} ${esc(s.unit || 'EA')}</b></span>
+      <span id="cntDiff" class="badge g">일치</span>
+    </div>
+    <label class="fld">실사 수량 <span class="req">*</span>
+      <div class="stepper">
+        <button type="button" id="cntDec">−</button>
+        <input id="cntQty" type="number" inputmode="decimal" value="${esc(s.qty)}" />
+        <button type="button" id="cntInc">+</button>
+      </div>
+    </label>
+    ${isAdm ? `<label class="chk-row"><input type="checkbox" id="cntApply" checked />차이만큼 재고 즉시 반영 (관리자)</label>` : ''}
+    <label class="fld">메모<input id="cntMemo" placeholder="실사 특이사항 (선택)" /></label>
+    <button type="button" class="btn primary big" id="btnDoCnt" style="background:#b45309;border-color:#b45309">실사 저장</button>
+  </div>`;
+  const updDiff = () => {
+    const d = r2(num($('#cntQty').value) - s.qty);
+    const el = $('#cntDiff');
+    if (d === 0) { el.className = 'badge g'; el.textContent = '일치'; }
+    else if (d > 0) { el.className = 'badge b'; el.textContent = `+${fmt(d)} 과잉`; }
+    else { el.className = 'badge r'; el.textContent = `${fmt(d)} 부족`; }
+  };
+  $('#cntDec').onclick = () => { $('#cntQty').value = Math.max(0, num($('#cntQty').value) - 1); updDiff(); };
+  $('#cntInc').onclick = () => { $('#cntQty').value = num($('#cntQty').value) + 1; updDiff(); };
+  $('#cntQty').oninput = updDiff;
+  $('#btnDoCnt').onclick = async () => {
+    const realQty = num($('#cntQty').value);
+    if (realQty < 0) return toast('실사 수량은 0 이상이어야 합니다', true);
+    const apply = !!($('#cntApply') && $('#cntApply').checked);
+    const btn = $('#btnDoCnt');
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>저장 중...';
+    try {
+      const res = await rpc('mobileCount', { key: s.key, realQty, apply, memo: $('#cntMemo').value.trim() });
+      vibrate(100); beep(true);
+      const diffTxt = res.diff === 0 ? '일치' : `${res.diff > 0 ? '+' : ''}${fmt(res.diff)}${res.applied ? ' (재고 반영됨)' : ''}`;
+      toast(`실사 저장 완료: ${res.itemName} · ${diffTxt}`);
+      $('#workBox').innerHTML = `<div class="notice info">실사 완료: <b>${esc(res.itemName)}</b> 전산 ${fmt(res.sysQty)} → 실사 <b>${fmt(res.realQty)}</b> (${esc(diffTxt)})</div>`;
+    } catch (e) {
+      beep(false); toast(e.message, true);
+      btn.disabled = false; btn.textContent = '실사 저장';
+    }
+  };
+}
+
+// ---------- 재고 조회 탭 ----------
+let stockTimer = null;
+async function loadStock() {
+  const box = $('#stockList');
+  if (!box.innerHTML) box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
+  try {
+    const list = await rpc('stockList', $('#stockQ').value);
+    box.innerHTML = list.length ? list.map((s, i) => itemHtml(s, i)).join('') : '<div class="empty">검색된 재고가 없습니다.</div>';
+    $$('[data-i]', box).forEach(el => el.onclick = () => {
+      const s = list[Number(el.dataset.i)];
+      tab('pgScan');
+      handleStockPick(s);
+    });
+  } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
+}
+$('#stockQ').addEventListener('input', () => { clearTimeout(stockTimer); stockTimer = setTimeout(loadStock, 300); });
+
+// ---------- 내 기록 탭 (출고 · 입고 · 실사 통합 표시) ----------
+async function loadMine() {
+  const box = $('#mineList');
+  box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
+  try {
+    const list = await rpc('myRecent');
+    const ST = { pending: ['승인 대기', 'w'], approved: ['승인됨', 'g'], edited: ['수정 승인', 'b'], rejected: ['반려', 'r'] };
+    const rvBadge = (o) => {
+      const st = ST[o.review];
+      if (!st) return '';
+      const by = o.reviewedBy ? ` · 승인자: ${esc(o.reviewedBy)}` : '';
+      return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}</span>`;
+    };
+    box.innerHTML = list.length ? list.map(o => {
+      if (o._col === 'inbound') {
+        return `<div class="it"><div class="m"><b><span class="badge g">입고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${esc(o.code || '')}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span>${rvBadge(o)}</div><div class="q" style="color:var(--green)">${o.review === 'rejected' ? `<s>+${fmt(o.origQty)}</s>` : '+' + fmt(o.qty)}</div></div>`;
+      }
+      if (o._col === 'counts') {
+        const d = num(o.diff);
+        return `<div class="it"><div class="m"><b><span class="badge w">실사</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · 전산 ${fmt(o.sysQty)} → 실사 ${fmt(o.realQty)}${o.applied ? ' · 반영됨' : ''}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span></div><div class="q">${d === 0 ? '일치' : (d > 0 ? '+' + fmt(d) : fmt(d))}</div></div>`;
+      }
+      return `<div class="it"><div class="m"><b><span class="badge b">출고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${o.partner ? esc(o.partner) : '거래처 미입력'}${o.site ? ' / ' + esc(o.site) : ''}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''} · ${esc(o.invoice)}</span>${rvBadge(o)}</div>
+        <div class="q">${o.review === 'rejected' ? `<s>-${fmt(o.origQty)}</s>` : '-' + fmt(o.qty)}</div></div>`;
+    }).join('')
+      : '<div class="empty">아직 모바일로 처리한 기록이 없습니다.</div>';
+  } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
+}
+
+// ---------- 모드 1: QR 출고 목록 (연속 스캔) ----------
+function addToCart(st) {
+  const ex = cart.find(c => c.key === st.key);
+  if (ex) {
+    ex.qty = Math.min(st.qty, num(ex.qty) + 1);
+    ex.s = st;
+    toast(`${st.itemName} 수량 +1 → ${fmt(ex.qty)}`);
+  } else {
+    cart.push({ key: st.key, qty: Math.min(1, st.qty), s: st });
+    toast(`담김: ${st.itemName} (잔량 ${fmt(st.qty)})`);
+  }
+  vibrate(60);
+  saveCart();
+  drawCart();
+}
+function drawCart() {
+  const box = $('#cartBox');
+  if (!box) return;
+  if (scanMode === 'out') {
+    $('#scanTitle').textContent = cart.length ? '다음 QR 스캔 (출고)' : MODE_META.out.title;
+  }
+  if (!cart.length) { box.innerHTML = ''; return; }
+  const partners = (META && META.partners) || [], sites = (META && META.sites) || [];
+  const lastP = store.get('lastPartner'), lastS = store.get('lastSite');
+  const total = cart.reduce((a, c) => a + num(c.qty), 0);
+  box.innerHTML = `<div class="card cart">
+    <div class="card-t row" style="justify-content:space-between;align-items:center">출고 목록 · ${cart.length}개 품목<button class="link" id="cartClear" type="button">모두 비우기</button></div>
+    <div class="list">${cart.map((c, i) => `<div class="ci">
+      <div class="m"><b>${esc(c.s.itemName)}</b><span>${esc(c.s.location)}${c.s.lot ? ' · Lot ' + esc(c.s.lot) : ''}</span><span>잔량 ${fmt(c.s.qty)} ${esc(c.s.unit || 'EA')}</span></div>
+      <div class="ci-q">
+        <div class="stepper sm"><button type="button" data-dec="${i}">−</button><input data-q="${i}" type="number" inputmode="decimal" value="${esc(c.qty)}" /><button type="button" data-inc="${i}">+</button></div>
+        <div class="ci-links"><button class="link" type="button" data-all="${i}">전량</button><button class="link del" type="button" data-rm="${i}">빼기</button></div>
+      </div></div>`).join('')}</div>
+    <details class="more"><summary>거래처 · 현장 · 메모 <span class="muted">(선택)</span>${lastP ? ` <span class="muted">— ${esc(lastP)}</span>` : ''}</summary>
+      <label class="fld">거래처<input id="cPartner" list="dlP" value="${esc(lastP)}" placeholder="비워두면 사무실에서 입력" /></label>
+      <label class="fld">현장<input id="cSite" list="dlS" value="${esc(lastS)}" placeholder="(선택)" /></label>
+      <label class="fld">메모<input id="cMemo" placeholder="차량번호, 특이사항 등" /></label>
+      <datalist id="dlP">${partners.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
+      <datalist id="dlS">${sites.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
+    </details>
+    <button class="btn primary big" id="goOut" type="button">${cart.length}건 출고 (총 ${fmt(total)})</button>
+  </div>`;
+  const clamp = (c, v) => Math.max(0, Math.min(c.s.qty, v));
+  const upd = () => { saveCart(); drawCart(); };
+  $$('[data-dec]', box).forEach(b => b.onclick = () => { const c = cart[b.dataset.dec]; c.qty = clamp(c, num(c.qty) - 1); upd(); });
+  $$('[data-inc]', box).forEach(b => b.onclick = () => { const c = cart[b.dataset.inc]; c.qty = clamp(c, num(c.qty) + 1); upd(); });
+  $$('[data-all]', box).forEach(b => b.onclick = () => { const c = cart[b.dataset.all]; c.qty = c.s.qty; upd(); });
+  $$('[data-rm]', box).forEach(b => b.onclick = () => { cart.splice(Number(b.dataset.rm), 1); upd(); });
+  $$('[data-q]', box).forEach(inp => inp.onchange = () => { const c = cart[inp.dataset.q]; c.qty = clamp(c, num(inp.value)); upd(); });
+  $('#cartClear').onclick = () => { if (confirm('출고 목록을 모두 비울까요?')) { cart = []; upd(); } };
+  $('#goOut').onclick = submitCart;
+}
+async function submitCart() {
+  const bad = cart.find(c => num(c.qty) <= 0);
+  if (bad) return toast(`${bad.s.itemName}: 수량을 입력하세요`, true);
+  const partner = ($('#cPartner') || {}).value?.trim() || '';
+  const site = ($('#cSite') || {}).value?.trim() || '';
+  const memo = ($('#cMemo') || {}).value?.trim() || '';
+  const lines = cart.map(c => `· ${c.s.itemName} ${fmt(c.qty)}${c.s.unit ? ' ' + c.s.unit : ''}`).join('\n');
+  if (!confirm(`${cart.length}건 출고할까요?\n\n${lines}\n\n거래처: ${partner || '(사무실에서 입력)'}`)) return;
+  const btn = $('#goOut');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>처리 중...';
+  try {
+    const rows = await rpc('mobileOutboundBatch', { items: cart.map(c => ({ key: c.key, qty: num(c.qty) })), partner, site, memo });
+    if (partner) { store.set('lastPartner', partner); if (!META.partners.includes(partner)) META.partners.push(partner); }
+    store.set('lastSite', site);
+    if (site && !META.sites.includes(site)) META.sites.push(site);
+    const units = Object.fromEntries(cart.map(c => [c.key, c.s.unit || 'EA']));
+    cart = []; saveCart();
+    stopLiveCam();
+    vibrate(120); beep(true);
+    showDone(rows, units);
+  } catch (err) {
+    beep(false); toast(err.message, true);
+    btn.disabled = false; drawCart();
+  }
+}
+function showDone(rows, units) {
+  const r0 = rows[0];
+  $('#pgDone').innerHTML = `<div class="done">
+    <div class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
+    <h2>출고 기록 완료</h2>
+    <p>${esc(r0.invoice)} · ${r0.partner ? esc(r0.partner) : '거래처는 사무실에서 입력'}${r0.site ? ' / ' + esc(r0.site) : ''}</p>
+    <div class="list" style="text-align:left;margin-top:14px">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 남은 잔량 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
+    <p style="font-size:13px;margin-top:12px"><span class="badge w">사무실 검토 대기</span> 결과는 [내 기록]에서 볼 수 있습니다</p>
+    <div class="btns"><button class="btn primary big" id="dHome">확인</button></div></div>`;
+  show('pgDone');
+  $('#dHome').onclick = () => { tab('pgScan'); setMode('out'); };
+}
+
+start();
