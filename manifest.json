@@ -1,0 +1,10 @@
+{
+  "name": "오희마블 재고관리",
+  "short_name": "오희마블 재고",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fa",
+  "theme_color": "#2f58a8",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
