@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#262b33" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="오희마블 재고" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>오희마블 재고관리</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+
+  <!-- 로그인 -->
+  <section id="scrLogin" class="scr login hidden">
+    <div class="login-top">
+      <div class="mark">오</div>
+      <h1>오희마블<br />재고관리</h1>
+      <p>실시간 QR 스캔 · 출고 · 입고 · 재고확인 · 재고조사</p>
+    </div>
+    <form id="loginForm" class="login-form" autocomplete="on">
+      <div id="connBadge" class="conn-badge"></div>
+      <label>아이디<input id="lId" autocomplete="username" autocapitalize="off" /></label>
+      <label>비밀번호<input id="lPw" type="password" autocomplete="current-password" /></label>
+      <div id="lMsg" class="err"></div>
+      <button class="btn primary big" type="submit">로그인</button>
+      <details id="sbCfgBox" class="more" style="margin-top:8px">
+        <summary>서버 연결 설정 (Supabase)</summary>
+        <label class="fld" style="margin-top:10px">Supabase URL<input id="cfgSbUrl"
+            placeholder="https://xxxx.supabase.co" autocapitalize="off" /></label>
+        <label class="fld">Supabase API Key (anon)<input id="cfgSbKey" placeholder="eyJhbGciOi... 또는 sb_publishable_..."
+            autocapitalize="off" /></label>
+        <div class="row" style="margin-top:6px">
+          <button class="btn" id="btnSaveSb" type="button" style="flex:1">연결 저장</button>
+          <button class="btn ghost" id="btnClearSb" type="button">초기화</button>
+        </div>
+      </details>
+    </form>
+  </section>
+
+  <!-- 앱 -->
+  <section id="scrApp" class="scr hidden">
+    <header class="top">
+      <div class="who">
+        <div class="mark sm">오</div>
+        <div><b id="uName">-</b><span id="uRole"></span></div>
+      </div>
+      <button id="btnLogout" class="link">로그아웃</button>
+    </header>
+
+    <main id="pages">
+      <!-- QR 스캔 (4모드: 출고 / 입고 / 재고확인 / 재고조사) -->
+      <div id="pgScan" class="page">
+        <div class="mode-bar" id="modeBar">
+          <button type="button" data-mode="out" class="on">출고</button>
+          <button type="button" data-mode="in">입고</button>
+          <button type="button" data-mode="check">재고확인</button>
+          <button type="button" data-mode="count">재고조사</button>
+        </div>
+
+        <!-- 실시간 카메라 뷰파인더 -->
+        <div id="liveCamWrap" class="cam-wrap hidden">
+          <video id="camVideo" playsinline muted autoplay></video>
+          <div class="cam-guide"><span></span></div>
+          <div class="cam-bar">
+            <span id="camModeHint">QR을 사각형 안에 비추세요</span>
+            <button type="button" class="btn sm" id="btnStopCam">카메라 끄기</button>
+          </div>
+        </div>
+
+        <!-- 카메라 시작 버튼 -->
+        <div id="scanActions" class="scan-actions">
+          <button type="button" class="scan-cta" id="btnStartCam">
+            <div class="cam-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path
+                  d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+                <rect x="7" y="7" width="4" height="4" rx="1" />
+                <rect x="13" y="7" width="4" height="4" rx="1" />
+                <rect x="7" y="13" width="4" height="4" rx="1" />
+                <path d="M13 13h4v4h-4z" />
+              </svg></div>
+            <b id="scanTitle">실시간 QR 스캔 시작</b>
+            <span id="scanSub">카메라를 대면 즉시 인식됩니다</span>
+          </button>
+          <label class="photo-fallback">
+            <input id="camInput" type="file" accept="image/*" capture="environment" hidden />
+            <span>또는 사진 찍어서 QR 읽기</span>
+          </label>
+        </div>
+
+        <div id="scanStatus"></div>
+        <div id="workBox"></div>
+        <div id="cartBox"></div>
+
+        <div class="card">
+          <div class="card-t">코드 직접 입력</div>
+          <form id="codeForm" class="row"><input id="codeInput" placeholder="품목코드 · Lot 입력"
+              autocapitalize="characters" /><button class="btn">조회</button></form>
+        </div>
+      </div>
+
+      <!-- 재고 조회 -->
+      <div id="pgStock" class="page hidden">
+        <div class="search"><input id="stockQ" type="search" placeholder="품명 · 코드 · Lot · 위치 검색" /></div>
+        <div id="stockList" class="list"></div>
+      </div>
+
+      <!-- 내 기록 -->
+      <div id="pgMine" class="page hidden">
+        <div class="card-t pad">내가 모바일로 처리한 기록 (출고·입고·실사)</div>
+        <div id="mineList" class="list"></div>
+      </div>
+
+      <!-- 완료 -->
+      <div id="pgDone" class="page hidden"></div>
+    </main>
+
+    <nav class="tabs">
+      <button data-tab="pgScan" class="on"><svg viewBox="0 0 24 24">
+          <path
+            d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10" />
+        </svg>QR 스캔</button>
+      <button data-tab="pgStock"><svg viewBox="0 0 24 24">
+          <path d="M21 8 12 3 3 8v8l9 5 9-5z" />
+          <path d="m3 8 9 5 9-5M12 13v8" />
+        </svg>재고 조회</button>
+      <button data-tab="pgMine"><svg viewBox="0 0 24 24">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5M12 7v5l3 2" />
+        </svg>내 기록</button>
+    </nav>
+  </section>
+
+  <div id="toast"></div>
+  <canvas id="cv" hidden></canvas>
+  <script src="config.js"></script>
+  <script src="vendor/jsQR.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>
