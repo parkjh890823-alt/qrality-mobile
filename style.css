@@ -406,6 +406,30 @@ input:focus {
   align-items: center
 }
 
+.resub-form {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin-top: -4px
+}
+
+.resub-form .btns {
+  display: flex;
+  gap: 8px
+}
+
+.resub-form .btns .btn {
+  flex: 1
+}
+
+.resub-sent {
+  display: block;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #92400e
+}
+
 .stk-sum {
   display: grid;
   grid-template-columns: 1fr 1fr;
