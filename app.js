@@ -10,7 +10,7 @@ const num = (v) => Number(String(v ?? '').replace(/,/g, '').trim()) || 0;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const spec = (s) => [s.specT ? s.specT + 'T' : '', s.specW || s.specL ? `${s.specW || '-'}×${s.specL || '-'}` : ''].filter(Boolean).join(' · ') || '-';
 const keyOfRow = (r) => [r.itemCode, r.specT, r.specW, r.specL, r.location, r.lot].map(x => String(x ?? '').trim()).join('|');
-const ROLE = { admin: '관리자', staff: '직원', field: '외부작업자' };
+const ROLE = { admin: '관리자', staff: '사무실 직원', field: '야드' };
 const LEVEL = { field: 1, staff: 2, admin: 3 };
 
 const store = {
