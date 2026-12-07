@@ -652,6 +652,20 @@ input:focus {
   flex-wrap: wrap
 }
 
+.mine-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 0 2px
+}
+
+.mine-tools .link {
+  font-size: 13px;
+  padding: 4px 6px
+}
+
 .it-acts {
   flex-basis: 100%;
   display: flex;
