@@ -586,14 +586,36 @@ async function loadStock() {
   if (!box.innerHTML) box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
   try {
     const list = await rpc('stockList', $('#stockQ').value);
-    // 보관위치별로 묶어서 표시 (위치 가나다순, 위치 안은 품명순)
+    // 보관위치별로 묶어서 표시 (위치 가나다순, 위치 안은 품명순). 위치 제목을 누르면 접기/펼치기 (폰에 기억)
     const groups = {};
     list.forEach((s, i) => { const k = s.location || '(위치 미지정)'; (groups[k] = groups[k] || []).push(i); });
-    box.innerHTML = list.length ? Object.keys(groups).sort((a, b) => a.localeCompare(b, 'ko')).map(loc => {
+    const locs = Object.keys(groups).sort((a, b) => a.localeCompare(b, 'ko'));
+    const searching = !!$('#stockQ').value.trim();
+    let fold; try { fold = new Set(JSON.parse(store.get('stockFold', '[]'))); } catch (_) { fold = new Set(); }
+    const totQ = list.reduce((a, s) => a + num(s.qty), 0);
+    const totA = list.reduce((a, s) => a + num(s.area), 0);
+    const sum = list.length ? `<div class="stk-sum">
+        <div><span>${searching ? '검색 결과 현재고' : '전체 현재고'}</span><b>${fmt(totQ)}</b></div>
+        <div><span>보관위치</span><b>${locs.length}곳</b></div>
+        <div><span>재고 건수</span><b>${list.length}건</b></div>
+        <div><span>면적</span><b>${fmt(Math.round(totA * 100) / 100)}㎡</b></div>
+      </div>${list.length >= 150 ? '<div class="notice info" style="margin:0">많아서 150건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}
+      ${locs.length > 1 ? '<div class="fold-all"><button type="button" class="link" data-fold="open">모두 펼치기</button><button type="button" class="link" data-fold="close">모두 접기</button></div>' : ''}` : '';
+    box.innerHTML = list.length ? sum + locs.map(loc => {
       const idx = groups[loc];
       const tot = idx.reduce((a, i) => a + num(list[i].qty), 0);
-      return `<div class="loc-h"><b>${esc(loc)}</b><span>${idx.length}건 · 현재고 ${fmt(tot)}</span></div>` + idx.map(i => itemHtml(list[i], i)).join('');
+      const shut = !searching && fold.has(loc);
+      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-loc="${esc(loc)}"><span class="chev">›</span><b>${esc(loc)}</b><span class="cnt">${idx.length}건 · 현재고 ${fmt(tot)}</span></button>`
+        + `<div class="loc-body ${shut ? 'hidden' : ''}">${idx.map(i => itemHtml(list[i], i)).join('')}</div>`;
     }).join('') : '<div class="empty">검색된 재고가 없습니다.</div>';
+    const saveFold = () => store.set('stockFold', JSON.stringify([...fold]));
+    const setShut = (h, shut) => {
+      h.classList.toggle('shut', shut);
+      h.nextElementSibling.classList.toggle('hidden', shut);
+      shut ? fold.add(h.dataset.loc) : fold.delete(h.dataset.loc);
+    };
+    $$('.loc-h', box).forEach(h => h.onclick = () => { setShut(h, !h.classList.contains('shut')); saveFold(); });
+    $$('[data-fold]', box).forEach(b => b.onclick = () => { $$('.loc-h', box).forEach(h => setShut(h, b.dataset.fold === 'close')); saveFold(); });
     $$('[data-i]', box).forEach(el => el.onclick = () => {
       const s = list[Number(el.dataset.i)];
       tab('pgScan');
@@ -673,7 +695,7 @@ function drawCart() {
       <div class="m"><b>${esc(c.s.itemName)}</b><span>${esc(c.s.location)}${c.s.lot ? ' · Lot ' + esc(c.s.lot) : ''}</span><span>현재고 ${fmt(c.s.qty)} ${esc(c.s.unit || 'EA')}</span></div>
       <div class="ci-q">
         <div class="stepper sm"><button type="button" data-dec="${i}">−</button><input data-q="${i}" type="number" inputmode="decimal" value="${esc(c.qty)}" /><button type="button" data-inc="${i}">+</button></div>
-        <div class="ci-links"><button class="link" type="button" data-all="${i}">전체</button><button class="link del" type="button" data-rm="${i}">빼기</button></div>
+        <div class="ci-links"><button class="link" type="button" data-all="${i}">전체</button><button class="link del" type="button" data-rm="${i}">삭제</button></div>
       </div></div>`).join('')}</div>
     <details class="more"><summary>거래처 · 현장 · 메모 <span class="muted">(선택)</span>${lastP ? ` <span class="muted">— ${esc(lastP)}</span>` : ''}</summary>
       <label class="fld">거래처<input id="cPartner" list="dlP" value="${esc(lastP)}" placeholder="비워두면 사무실에서 입력" /></label>
