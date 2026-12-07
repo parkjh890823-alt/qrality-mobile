@@ -670,13 +670,16 @@ async function loadStock() {
   } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
 $('#stockQ').addEventListener('input', () => { clearTimeout(stockTimer); stockTimer = setTimeout(loadStock, 300); });
+let mineTimer = null;
+$('#mineQ').addEventListener('input', () => { clearTimeout(mineTimer); mineTimer = setTimeout(loadMine, 400); });
 
 // ---------- 내 기록 탭 (출고 · 입고 · 실사 통합 표시) ----------
 async function loadMine() {
   const box = $('#mineList');
   box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
   try {
-    const list = await rpc('myRecent');
+    const mq = $('#mineQ').value.trim();
+    const list = await rpc('myRecent', { q: mq });
     const ST = { pending: ['승인 대기', 'w'], approved: ['승인됨', 'g'], edited: ['수정 승인', 'b'], rejected: ['반려', 'r'] };
     const rvBadge = (o) => {
       let st = ST[o.review];
@@ -695,7 +698,7 @@ async function loadMine() {
       return '';
     };
     const withActs = (html, o) => { const a = acts(o); return a ? html.replace(/<\/div>\s*$/, a + '</div>') : html; };
-    box.innerHTML = list.length ? list.map(o => withActs((() => {
+    const one = (o) => withActs((() => {
       if (o._col === 'inbound') {
         return `<div class="it"><div class="m"><b><span class="badge g">입고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${esc(o.code || '')}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span>${rvBadge(o)}</div><div class="q" style="color:var(--green)">${o.review === 'rejected' ? `<s>+${fmt(o.origQty)}</s>` : '+' + fmt(o.qty)}</div></div>`;
       }
@@ -708,8 +711,28 @@ async function loadMine() {
       }
       return `<div class="it"><div class="m"><b><span class="badge b">출고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${o.partner ? esc(o.partner) : '거래처 미입력'}${o.site ? ' / ' + esc(o.site) : ''}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''} · ${esc(o.invoice)}</span>${rvBadge(o)}</div>
         <div class="q">${o.review === 'rejected' ? `<s>-${fmt(o.origQty)}</s>` : '-' + fmt(o.qty)}</div></div>`;
-    })(), o)).join('')
-      : '<div class="empty">아직 모바일로 처리한 기록이 없습니다.</div>';
+    })(), o);
+    // 이동 · 출고 · 입고 · 실사 별로 묶고 꺽새로 접기/펼치기
+    const KINDS = [['moves', '이동'], ['outbound', '출고'], ['inbound', '입고'], ['counts', '실사']];
+    let fold; try { fold = new Set(JSON.parse(store.get('mineFold', '[]'))); } catch (_) { fold = new Set(); }
+    const groups = KINDS.map(([k, label]) => ({ k, label, rows: list.filter(o => o._col === k) })).filter(g => g.rows.length);
+    const head = `<div class="mine-tools"><span class="muted">${mq ? `검색 결과 ${list.length}건${list.length >= 300 ? ' (300건까지)' : ''}` : `최근 ${list.length}건`}</span>${groups.length > 1 ? '<span><button type="button" class="link" data-mfold="open">모두 펼치기</button><button type="button" class="link" data-mfold="close">모두 접기</button></span>' : ''}</div>`;
+    box.innerHTML = list.length ? head + groups.map(g => {
+      const shut = !mq && fold.has(g.k);
+      const pend = g.rows.filter(o => o.review === 'pending').length;
+      const rej = g.rows.filter(o => o.review === 'rejected').length;
+      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-mk="${g.k}"><span class="chev">›</span><b>${g.label}</b><span class="cnt">${g.rows.length}건${pend ? ` · 대기 ${pend}` : ''}${rej ? ` · <span style="color:var(--red)">반려 ${rej}</span>` : ''}</span></button>`
+        + `<div class="loc-body ${shut ? 'hidden' : ''}">${g.rows.map(one).join('')}</div>`;
+    }).join('')
+      : `<div class="empty">${mq ? '검색된 기록이 없습니다.' : '아직 모바일로 처리한 기록이 없습니다.'}</div>`;
+    const saveFold = () => store.set('mineFold', JSON.stringify([...fold]));
+    const setShut = (h, shut) => {
+      h.classList.toggle('shut', shut);
+      h.nextElementSibling.classList.toggle('hidden', shut);
+      shut ? fold.add(h.dataset.mk) : fold.delete(h.dataset.mk);
+    };
+    $$('[data-mk]', box).forEach(h => h.onclick = () => { setShut(h, !h.classList.contains('shut')); saveFold(); });
+    $$('[data-mfold]', box).forEach(b => b.onclick = () => { $$('[data-mk]', box).forEach(h => setShut(h, b.dataset.mfold === 'close')); saveFold(); });
     $$('[data-cancel]', box).forEach(b => b.onclick = async (e) => {
       e.stopPropagation();
       const [col, id] = b.dataset.cancel.split('|');
