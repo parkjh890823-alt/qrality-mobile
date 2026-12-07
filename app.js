@@ -149,7 +149,8 @@ const MODE_META = {
   out:   { title: '실시간 QR 출고 스캔', sub: 'QR을 비추면 출고 목록에 연속으로 담깁니다', hint: '[출고] QR을 비추면 목록에 자동 추가', cls: '' },
   in:    { title: '실시간 QR 입고 스캔', sub: 'QR을 비추면 품목·위치가 자동으로 채워집니다', hint: '[입고] 자재 QR을 비추세요', cls: 'mode-in' },
   check: { title: '실시간 QR 재고확인', sub: 'QR을 비추면 현재 수량·위치를 바로 보여줍니다', hint: '[재고확인] 자재 QR을 비추세요', cls: 'mode-check' },
-  count: { title: '실시간 QR 재고조사', sub: 'QR을 비추고 실사수량만 입력해 빠르게 저장', hint: '[재고조사] 실사할 자재 QR을 비추세요', cls: 'mode-count' }
+  count: { title: '실시간 QR 재고조사', sub: 'QR을 비추고 실사수량만 입력해 빠르게 저장', hint: '[재고조사] 실사할 자재 QR을 비추세요', cls: 'mode-count' },
+  move:  { title: '실시간 QR 위치이동', sub: 'QR을 비추고 새 보관위치를 고르면 이동 요청됩니다', hint: '[위치이동] 옮길 자재 QR을 비추세요', cls: 'mode-count' }
 };
 function setMode(m) {
   if (m === 'count' && META && LEVEL[META.user.role] < LEVEL.staff) {
@@ -449,6 +450,7 @@ function handleStockPick(s) {
   if (scanMode === 'out') return addToCart(s);
   if (scanMode === 'check') return renderStockCheck(s);
   if (scanMode === 'count') return renderCountForm(s);
+  if (scanMode === 'move') return renderMoveForm(s);
   if (scanMode === 'in') return renderInboundForm({ ...s, curQty: s.qty });
 }
 
@@ -467,12 +469,56 @@ function renderStockCheck(s) {
     </div>
     <div class="quick-acts">
       <button type="button" class="btn primary" id="qaOut">출고 담기</button>
-      <button type="button" class="btn" id="qaIn">입고</button>${canStaff ? '<button type="button" class="btn" id="qaCnt">재고조사</button>' : ''}
+      <button type="button" class="btn" id="qaIn">입고</button><button type="button" class="btn" id="qaMove">위치이동</button>
     </div>
   </div>`;
   $('#qaOut').onclick = () => { setMode('out'); addToCart(s); };
   if ($('#qaIn')) $('#qaIn').onclick = () => { setMode('in'); renderInboundForm({ ...s, curQty: s.qty }); };
-  if ($('#qaCnt')) $('#qaCnt').onclick = () => { setMode('count'); renderCountForm(s); };
+  if ($('#qaMove')) $('#qaMove').onclick = () => { setMode('move'); renderMoveForm(s); };
+}
+
+// ---------- 모드: QR 위치이동 요청 (사무실 승인 후 실제 이동) ----------
+function renderMoveForm(s) {
+  const locs = ((META && META.locations) || []).filter(l => l !== s.location);
+  $('#workBox').innerHTML = `<div class="card">
+    <div class="card-t">QR 위치이동 요청</div>
+    <div style="margin-bottom:12px">
+      <b style="font-size:17px">${esc(s.itemName)}</b>
+      <div class="muted" style="font-size:13px">${esc(s.itemCode)} · 지금 위치 <b>${esc(s.location)}</b>${s.lot ? ' · Lot ' + esc(s.lot) : ''} · 현재고 ${fmt(s.qty)} ${esc(s.unit || 'EA')}</div>
+    </div>
+    <label class="fld">이동 수량 <span class="req">*</span>
+      <div class="stepper">
+        <button type="button" id="mvDec">−</button>
+        <input id="mvQty" type="number" inputmode="decimal" value="${esc(s.qty)}" />
+        <button type="button" id="mvInc">+</button>
+      </div>
+    </label>
+    <label class="fld">새 보관위치 <span class="req">*</span>
+      <select id="mvTo"><option value="">선택</option>${locs.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')}</select>
+    </label>
+    <label class="fld">메모<input id="mvMemo" placeholder="(선택)" /></label>
+    <button type="button" class="btn primary big" id="btnDoMove" style="background:#b45309;border-color:#b45309">위치이동 요청</button>
+    <p class="muted" style="font-size:12.5px;margin:10px 0 0">사무실에서 승인하면 실제로 위치가 바뀝니다.</p>
+  </div>`;
+  $('#mvDec').onclick = () => { $('#mvQty').value = Math.max(1, num($('#mvQty').value) - 1); };
+  $('#mvInc').onclick = () => { $('#mvQty').value = Math.min(s.qty, num($('#mvQty').value) + 1); };
+  $('#btnDoMove').onclick = async () => {
+    const qty = num($('#mvQty').value), to = $('#mvTo').value;
+    if (qty <= 0) return toast('이동 수량을 입력하세요', true);
+    if (qty > s.qty) return toast(`현재고(${fmt(s.qty)})보다 많이 옮길 수 없습니다`, true);
+    if (!to) return toast('새 보관위치를 선택하세요', true);
+    const btn = $('#btnDoMove');
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>요청 중...';
+    try {
+      const res = await rpc('mobileMove', { key: s.key, qty, to, memo: $('#mvMemo').value.trim() });
+      vibrate(100); beep(true);
+      toast(`이동 요청 완료: ${res.itemName} ${fmt(res.qty)} → ${res.to} (사무실 승인 후 반영)`);
+      $('#workBox').innerHTML = `<div class="notice info">위치이동 요청 완료 (승인 대기): <b>${esc(res.itemName)}</b> ${fmt(res.qty)}<br/>${esc(res.from)} → <b>${esc(res.to)}</b><br/>사무실에서 승인하면 위치가 바뀝니다.</div>`;
+    } catch (e) {
+      beep(false); toast(e.message, true);
+      btn.disabled = false; btn.textContent = '위치이동 요청';
+    }
+  };
 }
 
 // ---------- 모드 3: QR 입고 ----------
@@ -636,17 +682,20 @@ async function loadMine() {
       let st = ST[o.review];
       if (!st) return '';
       if (o.review === 'pending' && num(o.resubmitCount) > 0) st = ['재승인 대기', 'w'];
-      const resub = o.review === 'rejected' && (o._col === 'inbound' || o._col === 'outbound')
+      const resub = o.review === 'rejected' && (o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves')
         ? ` <button class="link" type="button" data-resub="${o._col}|${esc(o.id)}">재승인 요청</button>` : '';
       const sent = o.review === 'pending' && o.resubmitMsg ? `<span class="resub-sent">보낸 메시지: ${esc(o.resubmitMsg)}</span>` : '';
       const by = o.reviewedBy ? ` · 승인자: ${esc(o.reviewedBy)}` : '';
-      const cancel = o.review === 'pending' && (o._col === 'inbound' || o._col === 'outbound')
+      const cancel = o.review === 'pending' && (o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves')
         ? ` <button class="link del" type="button" data-cancel="${o._col}|${esc(o.id)}">기록 취소</button>` : '';
       return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}${cancel}${resub}</span>${sent}`;
     };
     box.innerHTML = list.length ? list.map(o => {
       if (o._col === 'inbound') {
         return `<div class="it"><div class="m"><b><span class="badge g">입고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${esc(o.code || '')}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span>${rvBadge(o)}</div><div class="q" style="color:var(--green)">${o.review === 'rejected' ? `<s>+${fmt(o.origQty)}</s>` : '+' + fmt(o.qty)}</div></div>`;
+      }
+      if (o._col === 'moves') {
+        return `<div class="it"><div class="m"><b><span class="badge w">이동</span> ${esc(o.itemName)}</b><span>${esc(o.date)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span><span>${esc(o.from)} → <b>${esc(o.to)}</b></span>${rvBadge(o)}</div><div class="q">${fmt(o.qty)}</div></div>`;
       }
       if (o._col === 'counts') {
         const d = num(o.diff);
@@ -660,7 +709,7 @@ async function loadMine() {
       e.stopPropagation();
       const [col, id] = b.dataset.cancel.split('|');
       const o = list.find(x => x._col === col && String(x.id) === id);
-      if (!confirm(`${col === 'inbound' ? '입고' : '출고'} 기록을 취소할까요?\n${o ? o.itemName + ' ' + fmt(o.qty) : ''}\n\n(승인 전이라 재고에는 영향이 없습니다)`)) return;
+      if (!confirm(`${col === 'inbound' ? '입고' : col === 'moves' ? '위치이동' : '출고'} 기록을 취소할까요?\n${o ? o.itemName + ' ' + fmt(o.qty) : ''}\n\n(승인 전이라 재고에는 영향이 없습니다)`)) return;
       b.disabled = true;
       try { await rpc('mobileCancel', col, id); toast('기록을 취소했습니다'); loadMine(); }
       catch (err) { toast(err.message, true); b.disabled = false; }
