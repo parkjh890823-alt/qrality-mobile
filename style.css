@@ -406,6 +406,24 @@ input:focus {
   align-items: center
 }
 
+.loc-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin: 8px 2px -2px;
+  font-size: 15px
+}
+
+.loc-h:first-child {
+  margin-top: 0
+}
+
+.loc-h span {
+  color: var(--muted, #6b7280);
+  font-size: 13px
+}
+
 .it:active {
   background: var(--panel-2)
 }
