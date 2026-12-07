@@ -647,6 +647,35 @@ input:focus {
   color: var(--red)
 }
 
+.it.has-acts,
+.it:has(.it-acts) {
+  flex-wrap: wrap
+}
+
+.it-acts {
+  flex-basis: 100%;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px
+}
+
+.act-btn {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink-2, #333);
+  font-size: 14px;
+  font-weight: 700;
+  padding: 9px 16px;
+  border-radius: 10px
+}
+
+.act-btn.del {
+  border-color: #f3c2c2;
+  background: #fff5f5;
+  color: var(--red)
+}
+
 .more {
   margin: 12px 0;
   border-top: 1px solid var(--line);
