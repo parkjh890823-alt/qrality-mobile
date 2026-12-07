@@ -633,12 +633,16 @@ async function loadMine() {
     const list = await rpc('myRecent');
     const ST = { pending: ['승인 대기', 'w'], approved: ['승인됨', 'g'], edited: ['수정 승인', 'b'], rejected: ['반려', 'r'] };
     const rvBadge = (o) => {
-      const st = ST[o.review];
+      let st = ST[o.review];
       if (!st) return '';
+      if (o.review === 'pending' && num(o.resubmitCount) > 0) st = ['재승인 대기', 'w'];
+      const resub = o.review === 'rejected' && (o._col === 'inbound' || o._col === 'outbound')
+        ? ` <button class="link" type="button" data-resub="${o._col}|${esc(o.id)}">재승인 요청</button>` : '';
+      const sent = o.review === 'pending' && o.resubmitMsg ? `<span class="resub-sent">보낸 메시지: ${esc(o.resubmitMsg)}</span>` : '';
       const by = o.reviewedBy ? ` · 승인자: ${esc(o.reviewedBy)}` : '';
       const cancel = o.review === 'pending' && (o._col === 'inbound' || o._col === 'outbound')
         ? ` <button class="link del" type="button" data-cancel="${o._col}|${esc(o.id)}">기록 취소</button>` : '';
-      return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}${cancel}</span>`;
+      return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}${cancel}${resub}</span>${sent}`;
     };
     box.innerHTML = list.length ? list.map(o => {
       if (o._col === 'inbound') {
@@ -660,6 +664,34 @@ async function loadMine() {
       b.disabled = true;
       try { await rpc('mobileCancel', col, id); toast('기록을 취소했습니다'); loadMine(); }
       catch (err) { toast(err.message, true); b.disabled = false; }
+    });
+    // 반려된 기록: 메시지(+필요하면 수량 수정) 보내고 다시 승인 요청
+    $$('[data-resub]', box).forEach(b => b.onclick = (e) => {
+      e.stopPropagation();
+      const it = b.closest('.it');
+      const nx = it.nextElementSibling;
+      if (nx && nx.classList.contains('resub-form')) { nx.remove(); return; }
+      const [col, id] = b.dataset.resub.split('|');
+      const o = list.find(x => x._col === col && String(x.id) === id);
+      if (!o) return;
+      const f = document.createElement('div');
+      f.className = 'resub-form';
+      f.innerHTML = `<div class="muted" style="font-size:13px;margin-bottom:10px">반려 사유: <b>${esc(o.rejectReason || '-')}</b>${o.reviewedBy ? ' (' + esc(o.reviewedBy) + ')' : ''}</div>
+        <label class="fld">사무실에 보낼 메시지<input class="rs-msg" placeholder="예) 수량 다시 확인했습니다 / 위치 맞습니다" /></label>
+        <label class="fld">수량 <span class="muted" style="font-weight:400">(고칠 때만 바꾸세요)</span><input class="rs-qty" type="number" inputmode="decimal" step="any" value="${esc(o.origQty ?? o.qty)}" /></label>
+        <div class="btns"><button type="button" class="btn rs-close">닫기</button><button type="button" class="btn primary rs-ok">재승인 요청 보내기</button></div>`;
+      it.after(f);
+      f.querySelector('.rs-msg').focus();
+      f.querySelector('.rs-close').onclick = () => f.remove();
+      f.querySelector('.rs-ok').onclick = async (ev) => {
+        const msg = f.querySelector('.rs-msg').value.trim();
+        if (!msg) return toast('사무실에 보낼 메시지를 입력하세요', true);
+        const q = num(f.querySelector('.rs-qty').value);
+        if (q <= 0) return toast('수량을 확인하세요', true);
+        ev.target.disabled = true;
+        try { await rpc('mobileResubmit', col, id, msg, q); toast('재승인 요청을 보냈습니다'); loadMine(); }
+        catch (err) { toast(err.message, true); ev.target.disabled = false; }
+      };
     });
   } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
