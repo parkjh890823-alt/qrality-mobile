@@ -682,15 +682,20 @@ async function loadMine() {
       let st = ST[o.review];
       if (!st) return '';
       if (o.review === 'pending' && num(o.resubmitCount) > 0) st = ['재승인 대기', 'w'];
-      const resub = o.review === 'rejected' && (o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves')
-        ? ` <button class="link" type="button" data-resub="${o._col}|${esc(o.id)}">재승인 요청</button>` : '';
       const sent = o.review === 'pending' && o.resubmitMsg ? `<span class="resub-sent">보낸 메시지: ${esc(o.resubmitMsg)}</span>` : '';
       const by = o.reviewedBy ? ` · 승인자: ${esc(o.reviewedBy)}` : '';
-      const cancel = o.review === 'pending' && (o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves')
-        ? ` <button class="link del" type="button" data-cancel="${o._col}|${esc(o.id)}">기록 취소</button>` : '';
-      return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}${cancel}${resub}</span>${sent}`;
+      return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}</span>${sent}`;
     };
-    box.innerHTML = list.length ? list.map(o => {
+    // 카드 오른쪽 아래 버튼 (기록 취소 / 재승인 요청)
+    const acts = (o) => {
+      const mine = o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves';
+      if (!mine) return '';
+      if (o.review === 'pending') return `<div class="it-acts"><button class="act-btn del" type="button" data-cancel="${o._col}|${esc(o.id)}">기록 취소</button></div>`;
+      if (o.review === 'rejected') return `<div class="it-acts"><button class="act-btn" type="button" data-resub="${o._col}|${esc(o.id)}">재승인 요청</button></div>`;
+      return '';
+    };
+    const withActs = (html, o) => { const a = acts(o); return a ? html.replace(/<\/div>\s*$/, a + '</div>') : html; };
+    box.innerHTML = list.length ? list.map(o => withActs((() => {
       if (o._col === 'inbound') {
         return `<div class="it"><div class="m"><b><span class="badge g">입고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${esc(o.code || '')}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span>${rvBadge(o)}</div><div class="q" style="color:var(--green)">${o.review === 'rejected' ? `<s>+${fmt(o.origQty)}</s>` : '+' + fmt(o.qty)}</div></div>`;
       }
@@ -703,7 +708,7 @@ async function loadMine() {
       }
       return `<div class="it"><div class="m"><b><span class="badge b">출고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${o.partner ? esc(o.partner) : '거래처 미입력'}${o.site ? ' / ' + esc(o.site) : ''}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''} · ${esc(o.invoice)}</span>${rvBadge(o)}</div>
         <div class="q">${o.review === 'rejected' ? `<s>-${fmt(o.origQty)}</s>` : '-' + fmt(o.qty)}</div></div>`;
-    }).join('')
+    })(), o)).join('')
       : '<div class="empty">아직 모바일로 처리한 기록이 없습니다.</div>';
     $$('[data-cancel]', box).forEach(b => b.onclick = async (e) => {
       e.stopPropagation();
