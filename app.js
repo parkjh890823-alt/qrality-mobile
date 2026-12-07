@@ -152,8 +152,8 @@ const MODE_META = {
   count: { title: '실시간 QR 재고조사', sub: 'QR을 비추고 실사수량만 입력해 빠르게 저장', hint: '[재고조사] 실사할 자재 QR을 비추세요', cls: 'mode-count' }
 };
 function setMode(m) {
-  if ((m === 'in' || m === 'count') && META && LEVEL[META.user.role] < LEVEL.staff) {
-    return toast('입고·재고조사는 직원 이상 권한이 필요합니다', true);
+  if (m === 'count' && META && LEVEL[META.user.role] < LEVEL.staff) {
+    return toast('재고조사는 직원 이상 권한이 필요합니다', true);
   }
   scanMode = m;
   $$('#modeBar button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
@@ -197,7 +197,7 @@ function enterApp() {
   if (store.get('cartOwner') !== META.user.loginId) { cart = []; saveCart(); store.set('cartOwner', META.user.loginId); }
   const canStaff = LEVEL[META.user.role] >= LEVEL.staff;
   $$('#modeBar button').forEach(b => {
-    if (b.dataset.mode === 'in' || b.dataset.mode === 'count') b.disabled = !canStaff;
+    if (b.dataset.mode === 'count') b.disabled = !canStaff; // 입고는 외부작업자도 가능 (사무실 승인 후 반영)
   });
   tab('pgScan');
   setMode('out');
@@ -467,7 +467,7 @@ function renderStockCheck(s) {
     </div>
     <div class="quick-acts">
       <button type="button" class="btn primary" id="qaOut">출고 담기</button>
-      ${canStaff ? '<button type="button" class="btn" id="qaIn">입고</button><button type="button" class="btn" id="qaCnt">재고조사</button>' : ''}
+      <button type="button" class="btn" id="qaIn">입고</button>${canStaff ? '<button type="button" class="btn" id="qaCnt">재고조사</button>' : ''}
     </div>
   </div>`;
   $('#qaOut').onclick = () => { setMode('out'); addToCart(s); };
@@ -517,8 +517,8 @@ function renderInboundForm(d) {
         lot: $('#inLot').value.trim(), qty, memo: $('#inMemo').value.trim()
       });
       vibrate(100); beep(true);
-      toast(`입고 완료: ${res.itemName} +${fmt(res.qty)} (잔량 ${fmt(res.remain)})`);
-      $('#workBox').innerHTML = `<div class="notice info">입고 완료 (승인 대기): <b>${esc(res.itemName)}</b> +${fmt(res.qty)} → 현재 잔량 <b>${fmt(res.remain)}</b></div>`;
+      toast(`입고 기록 완료: ${res.itemName} +${fmt(res.qty)} (사무실 승인 후 재고 반영)`);
+      $('#workBox').innerHTML = `<div class="notice info">입고 기록 완료 (승인 대기): <b>${esc(res.itemName)}</b> +${fmt(res.qty)}<br/>사무실에서 승인하면 재고에 반영됩니다.</div>`;
     } catch (e) {
       beep(false); toast(e.message, true);
       btn.disabled = false; btn.textContent = '입고 저장';
@@ -646,7 +646,7 @@ function drawCart() {
     $('#scanTitle').textContent = cart.length ? '다음 QR 스캔 (출고)' : MODE_META.out.title;
   }
   if (!cart.length) { box.innerHTML = ''; return; }
-  const partners = (META && META.partners) || [], sites = (META && META.sites) || [];
+  const partners = (META && META.partners) || [];
   const lastP = store.get('lastPartner'), lastS = store.get('lastSite');
   const total = cart.reduce((a, c) => a + num(c.qty), 0);
   box.innerHTML = `<div class="card cart">
@@ -659,10 +659,9 @@ function drawCart() {
       </div></div>`).join('')}</div>
     <details class="more"><summary>거래처 · 현장 · 메모 <span class="muted">(선택)</span>${lastP ? ` <span class="muted">— ${esc(lastP)}</span>` : ''}</summary>
       <label class="fld">거래처<input id="cPartner" list="dlP" value="${esc(lastP)}" placeholder="비워두면 사무실에서 입력" /></label>
-      <label class="fld">현장<input id="cSite" list="dlS" value="${esc(lastS)}" placeholder="(선택)" /></label>
+      <label class="fld">현장<input id="cSite" value="${esc(lastS)}" placeholder="(선택) 직접 입력" autocomplete="off" /></label>
       <label class="fld">메모<input id="cMemo" placeholder="차량번호, 특이사항 등" /></label>
       <datalist id="dlP">${partners.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
-      <datalist id="dlS">${sites.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
     </details>
     <button class="btn primary big" id="goOut" type="button">${cart.length}건 출고 (총 ${fmt(total)})</button>
   </div>`;
@@ -690,7 +689,6 @@ async function submitCart() {
     const rows = await rpc('mobileOutboundBatch', { items: cart.map(c => ({ key: c.key, qty: num(c.qty) })), partner, site, memo });
     if (partner) { store.set('lastPartner', partner); if (!META.partners.includes(partner)) META.partners.push(partner); }
     store.set('lastSite', site);
-    if (site && !META.sites.includes(site)) META.sites.push(site);
     const units = Object.fromEntries(cart.map(c => [c.key, c.s.unit || 'EA']));
     cart = []; saveCart();
     stopLiveCam();
@@ -707,8 +705,8 @@ function showDone(rows, units) {
     <div class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
     <h2>출고 기록 완료</h2>
     <p>${esc(r0.invoice)} · ${r0.partner ? esc(r0.partner) : '거래처는 사무실에서 입력'}${r0.site ? ' / ' + esc(r0.site) : ''}</p>
-    <div class="list" style="text-align:left;margin-top:14px">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 남은 잔량 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
-    <p style="font-size:13px;margin-top:12px"><span class="badge w">사무실 검토 대기</span> 결과는 [내 기록]에서 볼 수 있습니다</p>
+    <div class="list" style="text-align:left;margin-top:14px">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 승인 후 잔량 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
+    <p style="font-size:13px;margin-top:12px"><span class="badge w">사무실 승인 대기</span> 승인되면 재고에 반영됩니다. 결과는 [내 기록]에서 볼 수 있습니다</p>
     <div class="btns"><button class="btn primary big" id="dHome">확인</button></div></div>`;
   show('pgDone');
   $('#dHome').onclick = () => { tab('pgScan'); setMode('out'); };
