@@ -157,6 +157,8 @@ function setMode(m) {
     return toast('재고조사는 직원 이상 권한이 필요합니다', true);
   }
   scanMode = m;
+  // 위치이동: PC에서 새로 등록한 보관위치가 바로 보이도록 목록 새로 받기
+  if (m === 'move') rpc('mobileMeta').then(x => { if (x) META = x; }).catch(() => {});
   $$('#modeBar button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   const mm = MODE_META[m];
   const cta = $('#btnStartCam');
