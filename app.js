@@ -629,9 +629,38 @@ function renderCountForm(s) {
 
 // ---------- 재고 조회 탭 ----------
 let stockTimer = null;
+// 보기 방식: 위치별(접기/펼치기) · 날짜별(월 선택, 입고일 최신순). 폰에 기억
+const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+function stkMode() { return store.get('stockMode', 'loc') === 'date' ? 'date' : 'loc'; }
+function stkMonth() { return store.get('stockMonth', '') || ym(new Date()); }
+function initStockBar() {
+  const sel = $('#stkMonth');
+  const now = new Date(), cur = stkMonth();
+  const opts = [];
+  for (let i = 0; i < 36; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); opts.push(ym(d)); }
+  if (cur !== 'all' && !opts.includes(cur)) opts.push(cur);
+  sel.innerHTML = opts.map(m => `<option value="${m}">${m.slice(0, 4)}년 ${Number(m.slice(5))}월</option>`).join('') + '<option value="all">전체 기간</option>';
+  sel.value = cur;
+  sel.onchange = () => { store.set('stockMonth', sel.value); loadStock(); };
+  $$('#stkMode button').forEach(b => b.onclick = () => { store.set('stockMode', b.dataset.mode); $('#stockList').innerHTML = ''; loadStock(); });
+}
+function paintStockBar() {
+  const mode = stkMode();
+  $$('#stkMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('#stkMonth').classList.toggle('hidden', mode !== 'date');
+}
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+function dateLabel(d) {
+  if (!d) return '입고일 없음';
+  const t = new Date(d + 'T00:00:00');
+  return isNaN(t) ? d : `${t.getMonth() + 1}월 ${t.getDate()}일 (${WD[t.getDay()]})`;
+}
 async function loadStock() {
   const box = $('#stockList');
+  if (!$('#stkMonth').options.length) initStockBar();
+  paintStockBar();
   if (!box.innerHTML) box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
+  if (stkMode() === 'date') return loadStockByDate(box);
   try {
     const list = await rpc('stockList', $('#stockQ').value);
     // 보관위치별로 묶어서 표시 (위치 가나다순, 위치 안은 품명순). 위치 제목을 누르면 접기/펼치기 (폰에 기억)
@@ -669,6 +698,43 @@ async function loadStock() {
       tab('pgScan');
       handleStockPick(s);
     });
+  } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
+}
+async function loadStockByDate(box) {
+  const month = stkMonth();
+  try {
+    let list = await rpc('stockList', $('#stockQ').value, { month });
+    if (stkMode() !== 'date' || stkMonth() !== month) return; // 그새 바뀜
+    // 서버가 옛 버전이어도 맞게: 이 폰에서도 월로 거르고 입고일 최신순
+    list = list.filter(s => month === 'all' || String(s.date || '').startsWith(month))
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.itemName).localeCompare(String(b.itemName), 'ko'));
+    const searching = !!$('#stockQ').value.trim();
+    const totQ = list.reduce((a, s) => a + num(s.qty), 0);
+    const totA = list.reduce((a, s) => a + num(s.area), 0);
+    const days = [...new Set(list.map(s => s.date || ''))];
+    const mLabel = month === 'all' ? '전체 기간' : `${Number(month.slice(5))}월`;
+    const sum = `<div class="stk-sum">
+        <div><span>${mLabel} 입고분 현재고${searching ? ' (검색)' : ''}</span><b>${fmt(totQ)}</b></div>
+        <div><span>입고일</span><b>${days.length}일</b></div>
+        <div><span>재고 건수</span><b>${list.length}건</b></div>
+        <div><span>면적</span><b>${fmt(Math.round(totA * 100) / 100)}㎡</b></div>
+      </div>${list.length >= 1000 ? '<div class="notice info" style="margin:0">많아서 1,000건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}`;
+    if (!list.length) {
+      box.innerHTML = sum + `<div class="empty">${esc(mLabel)}에 입고된 재고(남아 있는 것)가 없습니다.<br/>위에서 다른 달을 골라 보세요.</div>`;
+      return;
+    }
+    let html = sum, last = null;
+    list.forEach((s, i) => {
+      const d = s.date || '';
+      if (d !== last) {
+        const same = list.filter(x => (x.date || '') === d);
+        html += `<div class="date-h"><b>${esc(dateLabel(d))}</b><span class="cnt">${same.length}건 · 현재고 ${fmt(same.reduce((a, x) => a + num(x.qty), 0))}</span></div>`;
+        last = d;
+      }
+      html += itemHtml(s, i);
+    });
+    box.innerHTML = html;
+    $$('[data-i]', box).forEach(el => el.onclick = () => { const s = list[Number(el.dataset.i)]; tab('pgScan'); handleStockPick(s); });
   } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
 $('#stockQ').addEventListener('input', () => { clearTimeout(stockTimer); stockTimer = setTimeout(loadStock, 300); });
