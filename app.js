@@ -715,7 +715,7 @@ async function loadStockByDate(box) {
     const mLabel = month === 'all' ? '전체 기간' : `${Number(month.slice(5))}월`;
     const sum = `<div class="stk-sum">
         <div><span>${mLabel} 입고분 현재고${searching ? ' (검색)' : ''}</span><b>${fmt(totQ)}</b></div>
-        <div><span>입고일</span><b>${days.length}일</b></div>
+        <div><span>보관위치</span><b>${new Set(list.map(s => s.location || '')).size}곳</b></div>
         <div><span>재고 건수</span><b>${list.length}건</b></div>
         <div><span>면적</span><b>${fmt(Math.round(totA * 100) / 100)}㎡</b></div>
       </div>${list.length >= 1000 ? '<div class="notice info" style="margin:0">많아서 1,000건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}`;
