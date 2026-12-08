@@ -108,7 +108,13 @@
 
       <!-- 재고 조회 -->
       <div id="pgStock" class="page hidden">
-        <div class="search"><input id="stockQ" type="search" placeholder="품명 · 코드 · Lot · 위치 검색" /></div>
+        <div class="search">
+          <div class="stk-bar">
+            <div class="seg" id="stkMode"><button type="button" data-mode="loc">위치별</button><button type="button" data-mode="date">날짜별</button></div>
+            <select id="stkMonth" class="hidden" aria-label="입고 월"></select>
+          </div>
+          <input id="stockQ" type="search" placeholder="품명 · 코드 · Lot · 위치 검색" />
+        </div>
         <div id="stockList" class="list"></div>
       </div>
 
