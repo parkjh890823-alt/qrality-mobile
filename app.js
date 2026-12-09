@@ -258,7 +258,9 @@ let lastScanText = '';
 let lastScanAt = 0;
 let detector = null;
 const seenAt = new Map();      // QR 내용 → 화면에서 마지막으로 본 시각 (같은 QR을 계속 비추면 1번만 인식)
-const SEEN_GAP = 1500;         // 이 시간(ms) 동안 안 보이다가 다시 보여야 새로 인식
+const SEEN_GAP = 700;          // 이 시간(ms) 동안 안 보이다가 다시 보여야 새로 인식
+const COUNT_LOCK = 3500;       // 방금 담은 QR은 이 시간(ms) 동안 다시 비춰도 무시(손 떨림·되돌아옴 방지)
+const countedAt = new Map();   // QR 내용 → 마지막으로 담은 시각
 const lookupCache = new Map(); // QR 내용 → 조회 결과 (연속 스캔 속도용, 짧게만 보관)
 let scanChain = Promise.resolve(); // 출고 연속 스캔: 카메라는 멈추지 않고 조회는 순서대로
 let emptyFrames = 0;
@@ -292,7 +294,7 @@ async function startLiveCam() {
     } catch (_) {}
     $('#liveCamWrap').classList.remove('hidden');
     $('#scanActions').classList.add('hidden');
-    camTimer = setInterval(scanVideoFrame, detector ? 90 : 140);
+    camTimer = setInterval(scanVideoFrame, detector ? 60 : 120);
   } catch (e) {
     toast('카메라 권한이 없거나 HTTPS 연결이 필요합니다. 아래 [사진 찍어서 QR 읽기]를 이용하세요.', true);
   }
@@ -338,13 +340,14 @@ async function scanVideoFrame() {
     for (const t of new Set(texts)) {
       const last = seenAt.get(t) || 0;
       seenAt.set(t, now);
-      if (now - last >= SEEN_GAP) fresh.push(t);
+      if (now - last >= SEEN_GAP && now - (countedAt.get(t) || 0) >= COUNT_LOCK) { fresh.push(t); countedAt.set(t, now); }
     }
-    if (seenAt.size > 200) for (const [k, ts] of seenAt) if (now - ts > 60000) seenAt.delete(k);
+    if (seenAt.size > 200) for (const [k, ts] of seenAt) if (now - ts > 60000) { seenAt.delete(k); countedAt.delete(k); }
     if (!fresh.length) return;
     if (scanMode === 'out') {
-      // 출고 모드: 카메라는 계속 돌리고, 조회는 뒤에서 순서대로 (조회 기다리느라 스캔이 멈추지 않음)
-      fresh.forEach(t => { scanChain = scanChain.then(() => lookup(t, { quiet: true })).catch(() => {}); });
+      // 출고 모드: 읽는 즉시 진동으로 알려 주고(바로 다음 QR로 넘어가도 됨), 조회는 뒤에서 동시에 처리
+      vibrate(30);
+      fresh.forEach(t => { lookup(t, { quiet: true }).catch(() => {}); });
     } else {
       // 입고/확인/실사는 입력 편의를 위해 카메라 일시 중지
       stopLiveCam();
