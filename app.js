@@ -63,11 +63,15 @@ function updateConnBadge() {
 
 // ---------- 알림 / 소리 / 진동 ----------
 function toast(msg, err) {
+  // 알림은 항상 1개만 보여 준다(연속 스캔 때 여러 개가 쌓여 화면을 가리지 않게)
+  const box = $('#toast');
+  box.innerHTML = '';
   const d = document.createElement('div');
   d.className = 'toast' + (err ? ' err' : '');
   d.textContent = msg;
-  $('#toast').appendChild(d);
-  setTimeout(() => d.remove(), err ? 3800 : 2200);
+  box.appendChild(d);
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => d.remove(), err ? 3000 : 1500);
 }
 function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (_) {} }
 function beep(ok = true) {
@@ -253,6 +257,11 @@ let camBusy = false;
 let lastScanText = '';
 let lastScanAt = 0;
 let detector = null;
+const seenAt = new Map();      // QR 내용 → 화면에서 마지막으로 본 시각 (같은 QR을 계속 비추면 1번만 인식)
+const SEEN_GAP = 1500;         // 이 시간(ms) 동안 안 보이다가 다시 보여야 새로 인식
+const lookupCache = new Map(); // QR 내용 → 조회 결과 (연속 스캔 속도용, 짧게만 보관)
+let scanChain = Promise.resolve(); // 출고 연속 스캔: 카메라는 멈추지 않고 조회는 순서대로
+let emptyFrames = 0;
 if ('BarcodeDetector' in window) {
   try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (_) {}
 }
@@ -269,15 +278,21 @@ async function startLiveCam() {
   }
   try {
     camStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       audio: false
     });
     const v = $('#camVideo');
     v.srcObject = camStream;
     await v.play();
+    // 가까이·멀리 움직여도 초점이 계속 맞도록 연속 자동초점 (지원하는 폰만)
+    try {
+      const tr = camStream.getVideoTracks()[0];
+      const caps = (tr.getCapabilities && tr.getCapabilities()) || {};
+      if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    } catch (_) {}
     $('#liveCamWrap').classList.remove('hidden');
     $('#scanActions').classList.add('hidden');
-    camTimer = setInterval(scanVideoFrame, 160);
+    camTimer = setInterval(scanVideoFrame, detector ? 90 : 140);
   } catch (e) {
     toast('카메라 권한이 없거나 HTTPS 연결이 필요합니다. 아래 [사진 찍어서 QR 읽기]를 이용하세요.', true);
   }
@@ -298,32 +313,42 @@ async function scanVideoFrame() {
   if (!v || v.readyState < 2 || !v.videoWidth) return;
   camBusy = true;
   try {
-    let text = '';
+    // 화면에 보이는 QR을 전부 읽는다(여러 장이 한 화면에 있어도 빠짐없이)
+    let texts = [];
     if (detector) {
       const codes = await detector.detect(v).catch(() => []);
-      if (codes && codes.length) text = codes[0].rawValue || '';
+      texts = (codes || []).map(c => c.rawValue || '').filter(Boolean);
     }
-    if (!text) {
+    // 폰 내장 인식기가 없으면 매 프레임, 있으면 못 읽었을 때 4프레임에 한 번만 보조 인식
+    if (!texts.length && (!detector || ++emptyFrames % 4 === 0)) {
       const cv = $('#cv');
-      const scale = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+      const scale = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
       const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
       cv.width = w; cv.height = h;
       const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(v, 0, 0, w, h);
       const img = ctx.getImageData(0, 0, w, h);
       const r = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-      if (r && r.data) text = r.data;
+      if (r && r.data) texts = [r.data];
     }
-    if (text) {
-      const now = Date.now();
-      // 같은 QR은 화면에서 1.2초 이상 사라졌다가 다시 비출 때만 재인식 (계속 비추고 있으면 무시)
-      const same = text === lastScanText && now - lastScanAt < 1200;
-      lastScanText = text;
-      lastScanAt = now;
-      if (same) return;
-      // 출고 모드는 연속 스캔을 위해 카메라 유지, 입고/확인/실사는 입력 편의를 위해 일시 중지
-      if (scanMode !== 'out') stopLiveCam();
-      await lookup(text);
+    if (!texts.length) return;
+    // 같은 QR은 화면에서 1.5초 이상 사라졌다가 다시 비출 때만 새로 인식 (여러 QR이 번갈아 잡혀도 중복 없음)
+    const now = Date.now();
+    const fresh = [];
+    for (const t of new Set(texts)) {
+      const last = seenAt.get(t) || 0;
+      seenAt.set(t, now);
+      if (now - last >= SEEN_GAP) fresh.push(t);
+    }
+    if (seenAt.size > 200) for (const [k, ts] of seenAt) if (now - ts > 60000) seenAt.delete(k);
+    if (!fresh.length) return;
+    if (scanMode === 'out') {
+      // 출고 모드: 카메라는 계속 돌리고, 조회는 뒤에서 순서대로 (조회 기다리느라 스캔이 멈추지 않음)
+      fresh.forEach(t => { scanChain = scanChain.then(() => lookup(t, { quiet: true })).catch(() => {}); });
+    } else {
+      // 입고/확인/실사는 입력 편의를 위해 카메라 일시 중지
+      stopLiveCam();
+      await lookup(fresh[0]);
     }
   } finally {
     camBusy = false;
@@ -396,11 +421,18 @@ $('#codeForm').addEventListener('submit', async (e) => {
 // ---------- 스캔 결과 분기 (출고 / 입고 / 재고확인 / 재고조사) ----------
 const itemHtml = (s, i) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${esc(s.itemCode)} · ${esc(spec(s))}</span><span>${esc(s.location)}${s.lot ? ' · Lot ' + esc(s.lot) : ''}</span></div><div class="q">${fmt(s.qty)}<small>${esc(s.unit || 'EA')}</small></div></div>`;
 
-async function lookup(text) {
+async function lookup(text, opts = {}) {
+  const quiet = !!opts.quiet; // 연속 스캔: 큰 안내 박스 없이 짧은 알림 1개만
   const st = $('#scanStatus');
-  st.innerHTML = '<div class="notice info"><span class="spin"></span>재고를 확인하는 중...</div>';
+  if (!quiet) st.innerHTML = '<div class="notice info"><span class="spin"></span>재고를 확인하는 중...</div>';
   try {
-    const r = await rpc('scanLookup', text);
+    let r;
+    const c = quiet && lookupCache.get(text);
+    if (c && Date.now() - c.t < 10000) r = c.r;
+    else {
+      r = await rpc('scanLookup', text);
+      if (quiet) lookupCache.set(text, { t: Date.now(), r });
+    }
     $('#codeInput').value = '';
 
     // 입고 모드는 현재 재고가 0이어도 QR/품목 마스터 정보로 바로 입고 가능
@@ -433,17 +465,19 @@ async function lookup(text) {
 
     if (!r.hits || !r.hits.length) {
       vibrate([80, 60, 80]); beep(false);
+      if (quiet) return toast('현재 재고가 없는 QR입니다', true);
       st.innerHTML = `<div class="notice err">현재 재고가 없습니다.<br/><small>${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</small></div>`;
       return;
     }
     vibrate(60); beep(true);
-    st.innerHTML = '';
+    if (!quiet || r.hits.length > 1) st.innerHTML = '';
 
     if (r.hits.length === 1) return handleStockPick(r.hits[0]);
     st.innerHTML = `<div class="card"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i)).join('')}</div></div>`;
     $$('[data-i]', st).forEach(el => el.onclick = () => { st.innerHTML = ''; handleStockPick(r.hits[Number(el.dataset.i)]); });
   } catch (err) {
     beep(false);
+    if (quiet) return toast(err.message, true);
     st.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
   }
 }
@@ -907,7 +941,7 @@ async function submitCart() {
     if (partner) { store.set('lastPartner', partner); if (!META.partners.includes(partner)) META.partners.push(partner); }
     store.set('lastSite', site);
     const units = Object.fromEntries(cart.map(c => [c.key, c.s.unit || 'EA']));
-    cart = []; saveCart();
+    cart = []; saveCart(); lookupCache.clear();
     stopLiveCam();
     vibrate(120); beep(true);
     showDone(rows, units);
