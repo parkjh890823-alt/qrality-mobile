@@ -137,6 +137,7 @@ async function rpc(fn, ...args) {
 // ---------- 화면 전환 ----------
 function show(page) {
   if (page !== 'pgScan') stopLiveCam();
+  else if (camWanted) setTimeout(startLiveCam, 0); // 스캔 화면으로 돌아오면 카메라 자동 재시작
   $$('.page').forEach(p => p.classList.toggle('hidden', p.id !== page));
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === page || (b.dataset.tab === lastTab && !['pgScan', 'pgStock', 'pgMine'].includes(page))));
   window.scrollTo(0, 0);
@@ -174,6 +175,7 @@ function setMode(m) {
   $('#workBox').innerHTML = '';
   $('#cartBox').classList.toggle('hidden', m !== 'out');
   if (m === 'out') drawCart();
+  if (camWanted) startLiveCam();
 }
 
 // ---------- 로그인 ----------
@@ -189,6 +191,7 @@ async function start() {
   }
 }
 function showLogin(msg = '') {
+  camWanted = false;
   stopLiveCam();
   updateConnBadge();
   $('#scrApp').classList.add('hidden');
@@ -210,6 +213,7 @@ function enterApp() {
   setMode('out');
 }
 function logout(silent) {
+  camWanted = false;
   stopLiveCam();
   if (!silent) rpc('logout').catch(() => {});
   store.del('token');
@@ -253,6 +257,7 @@ $$('#modeBar button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 // ---------- 실시간 카메라 QR 스캐너 ----------
 let camStream = null;
 let camTimer = null;
+let camWanted = false; // 사용자가 카메라를 켠 상태면 화면·모드가 바뀌어도 계속 켜 둔다(직접 끌 때까지)
 let camBusy = false;
 let lastScanText = '';
 let lastScanAt = 0;
@@ -337,9 +342,12 @@ async function scanVideoFrame() {
     // 같은 QR은 화면에서 1.5초 이상 사라졌다가 다시 비출 때만 새로 인식 (여러 QR이 번갈아 잡혀도 중복 없음)
     const now = Date.now();
     const fresh = [];
+    // 입력창이 열려 있으면(입고·실사·위치이동 입력 중) 카메라는 켠 채로 새 인식만 잠시 멈춘다
+    const holding = scanMode !== 'out' && !!$('#workBox').querySelector('input,select,textarea');
     for (const t of new Set(texts)) {
       const last = seenAt.get(t) || 0;
       seenAt.set(t, now);
+      if (holding) continue;
       if (now - last >= SEEN_GAP && now - (countedAt.get(t) || 0) >= COUNT_LOCK) { fresh.push(t); countedAt.set(t, now); }
     }
     if (seenAt.size > 200) for (const [k, ts] of seenAt) if (now - ts > 60000) { seenAt.delete(k); countedAt.delete(k); }
@@ -349,8 +357,7 @@ async function scanVideoFrame() {
       vibrate(30);
       fresh.forEach(t => { lookup(t, { quiet: true }).catch(() => {}); });
     } else {
-      // 입고/확인/실사는 입력 편의를 위해 카메라 일시 중지
-      stopLiveCam();
+      // 입고/확인/실사: 카메라는 계속 켜 둔다(입력창이 열려 있는 동안만 새 인식 보류)
       await lookup(fresh[0]);
     }
   } finally {
@@ -358,8 +365,8 @@ async function scanVideoFrame() {
   }
 }
 
-$('#btnStartCam').onclick = startLiveCam;
-$('#btnStopCam').onclick = stopLiveCam;
+$('#btnStartCam').onclick = () => { camWanted = true; startLiveCam(); };
+$('#btnStopCam').onclick = () => { camWanted = false; stopLiveCam(); };
 
 // ---------- 사진 찍어 QR 인식 (폴백) ----------
 function loadImage(file) {
@@ -945,7 +952,6 @@ async function submitCart() {
     store.set('lastSite', site);
     const units = Object.fromEntries(cart.map(c => [c.key, c.s.unit || 'EA']));
     cart = []; saveCart(); lookupCache.clear();
-    stopLiveCam();
     vibrate(120); beep(true);
     showDone(rows, units);
   } catch (err) {
