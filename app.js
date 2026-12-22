@@ -792,50 +792,51 @@ async function loadMine() {
   try {
     const mq = $('#mineQ').value.trim();
     const list = await rpc('myRecent', { q: mq });
-    const ST = { pending: ['승인 대기', 'w'], approved: ['승인됨', 'g'], edited: ['수정 승인', 'b'], rejected: ['반려', 'r'] };
-    const rvBadge = (o) => {
-      const st = o.review === 'pending' && num(o.resubmitCount) > 0 ? ['재승인 대기', 'w'] : ST[o.review];
-      return st ? `<small><span class="badge ${st[1]}">${st[0]}</span></small>` : '';
+    // 확인할 것 먼저: 반려 → 승인 대기 → 처리 완료(한 줄). 줄을 누르면 상세가 펼쳐진다
+    const KIND = { outbound: '출고', inbound: '입고', moves: '이동', counts: '실사' };
+    const md = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${Number(m[1])}/${Number(m[2])}` : (d || ''); };
+    const qtyOf = (o) => {
+      if (o._col === 'counts') { const d = num(o.diff); return d === 0 ? '일치' : (d > 0 ? '+' : '') + fmt(d); }
+      const q = fmt(o.review === 'rejected' ? (o.origQty ?? o.qty) : o.qty);
+      return ({ inbound: '+', outbound: '-' }[o._col] || '') + q;
     };
-    const rvNote = (o) => {
-      if (!ST[o.review]) return '';
-      const t = [o.reviewedBy && `승인자: ${o.reviewedBy}`, o.reviewNote, o.rejectReason && `사유: ${o.rejectReason}`].filter(Boolean).map(esc).join(' · ');
-      return (t ? `<span class="${o.review === 'rejected' ? 'rej' : ''}">${t}</span>` : '')
-        + (o.review === 'pending' && o.resubmitMsg ? `<span class="resub-sent">보낸 메시지: ${esc(o.resubmitMsg)}</span>` : '');
+    const detail = (o) => {
+      const changed = o.review === 'edited' && o.origQty != null && num(o.origQty) !== num(o.qty);
+      const kv = [
+        ['날짜', o.date], ['품목코드', o.itemCode || o.code], ['규격', spec(o) === '-' ? '' : spec(o)], ['Lot', o.lot],
+        ...(o._col === 'moves' ? [['이동', `${o.from} → ${o.to}`]] : [['위치', o.location]]),
+        ...(o._col === 'outbound' ? [['거래처', o.partner || '미입력'], ['현장', o.site], ['전표번호', o.invoice]] : []),
+        ...(o._col === 'counts' ? [['전산 → 실사', `${fmt(o.sysQty)} → ${fmt(o.realQty)}`], ['재고 반영', o.applied ? '반영됨' : '반영 안 됨']] : []),
+        ['수량 변경', changed ? `${fmt(o.origQty)} → ${fmt(o.qty)}` : ''],
+        [o.review === 'rejected' ? '반려한 사람' : '승인자', o.reviewedBy], ['사무실 메모', o.reviewNote], ['반려 사유', o.rejectReason],
+        ['보낸 메시지', o.resubmitMsg], ['메모', o.memo]
+      ].filter(([, v]) => v);
+      return `<div class="mr-d hidden">${kv.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
     };
-    // 줄 오른쪽 끝 버튼 (기록 취소 / 재승인 요청)
-    const acts = (o) => {
-      const mine = o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves';
-      if (!mine) return '';
-      if (o.review === 'pending') return `<div class="it-acts"><button class="act-btn del" type="button" data-cancel="${o._col}|${esc(o.id)}" aria-label="기록 취소">취소</button></div>`;
-      if (o.review === 'rejected') return `<div class="it-acts"><button class="act-btn" type="button" data-resub="${o._col}|${esc(o.id)}" aria-label="재승인 요청">재요청</button></div>`;
-      return '';
+    const wrap = (o, line) => `<div class="mr"><div class="it">${line}</div>${detail(o)}</div>`;
+    // 반려·대기: 두 줄 + 버튼
+    const big = (o) => {
+      const rej = o.review === 'rejected';
+      const place = o._col === 'moves' ? `${o.from} → ${o.to}` : o.location;
+      const info = rej ? `사유: ${o.rejectReason || '-'}`
+        : [md(o.date), o._col === 'outbound' && (o.partner || '거래처 미입력'), place, o.lot && 'Lot ' + o.lot].filter(Boolean).join(' · ');
+      const again = !rej && num(o.resubmitCount) > 0 ? '<span class="badge w">재요청함</span>' : '';
+      const id = `${o._col}|${esc(o.id)}`;
+      const btn = rej ? `<button class="act-btn" type="button" data-resub="${id}" aria-label="재승인 요청">재요청</button>`
+        : `<button class="act-btn del" type="button" data-cancel="${id}" aria-label="기록 취소">취소</button>`;
+      return wrap(o, `<div class="m"><b><i>${KIND[o._col]}</i>${esc(o.itemName)}</b><span class="${rej ? 'rej' : ''}">${esc(info)}</span>${again}</div><div class="q">${qtyOf(o)}</div><div class="it-acts">${btn}</div>`);
     };
-    const withActs = (html, o) => { const a = acts(o); return a ? html.replace(/<\/div>\s*$/, a + '</div>') : html; };
-    const one = (o) => withActs((() => {
-      const row = (cls, kind, info, q, color = '') => `<div class="it"><div class="m"><b><span class="badge ${cls}">${kind}</span> ${esc(o.itemName)}</b><span>${info.filter(Boolean).map(esc).join(' · ')}</span>${rvNote(o)}</div><div class="q"${color ? ` style="color:${color}"` : ''}>${q}${rvBadge(o)}</div></div>`;
-      const lot = o.lot && 'Lot ' + o.lot;
-      const sq = (sign) => o.review === 'rejected' ? `<s>${sign}${fmt(o.origQty)}</s>` : sign + fmt(o.qty);
-      if (o._col === 'inbound') return row('g', '입고', [o.date, o.location, lot, o.code], sq('+'), 'var(--green)');
-      if (o._col === 'moves') return row('w', '이동', [o.date, `${o.from} → ${o.to}`, lot], fmt(o.qty));
-      if (o._col === 'counts') {
-        const d = num(o.diff);
-        return row('w', '실사', [o.date, `전산 ${fmt(o.sysQty)} → 실사 ${fmt(o.realQty)}`, o.applied && '반영됨', o.location, lot], d === 0 ? '일치' : (d > 0 ? '+' + fmt(d) : fmt(d)));
-      }
-      return row('b', '출고', [o.date, (o.partner || '거래처 미입력') + (o.site ? ' / ' + o.site : ''), o.location, lot, o.invoice], sq('-'));
-    })(), o);
-    // 이동 · 출고 · 입고 · 실사 별로 묶고 꺽새로 접기/펼치기
-    const KINDS = [['moves', '이동'], ['outbound', '출고'], ['inbound', '입고'], ['counts', '실사']];
+    // 처리 완료: 한 줄
+    const small = (o) => wrap(o, `<span class="dt">${md(o.date)}</span><div class="m"><b><i>${KIND[o._col]}</i>${esc(o.itemName)}</b></div>${o.review === 'edited' ? '<span class="badge b">수정 승인</span>' : ''}<div class="q">${qtyOf(o)}</div>`);
+    const rejs = list.filter(o => o.review === 'rejected'), pends = list.filter(o => o.review === 'pending');
+    const dones = list.filter(o => o.review !== 'rejected' && o.review !== 'pending');
     let fold; try { fold = new Set(JSON.parse(store.get('mineFold', '[]'))); } catch (_) { fold = new Set(); }
-    const groups = KINDS.map(([k, label]) => ({ k, label, rows: list.filter(o => o._col === k) })).filter(g => g.rows.length);
-    const head = `<div class="stk-sum"><b>${mq ? `검색 결과 ${list.length}건${list.length >= 300 ? ' (300건까지)' : ''}` : `최근 ${list.length}건`}</b>${groups.length > 1 ? '<button type="button" class="link" data-mfold></button>' : ''}</div>`;
-    box.innerHTML = list.length ? head + groups.map(g => {
-      const shut = !mq && fold.has(g.k);
-      const pend = g.rows.filter(o => o.review === 'pending').length;
-      const rej = g.rows.filter(o => o.review === 'rejected').length;
-      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-mk="${g.k}"><span class="chev">›</span><b>${g.label}</b><span class="cnt">${g.rows.length}건${pend ? ` · 대기 ${pend}` : ''}${rej ? ` · <span style="color:var(--red)">반려 ${rej}</span>` : ''}</span></button>`
-        + `<div class="loc-body ${shut ? 'hidden' : ''}">${g.rows.map(one).join('')}</div>`;
-    }).join('')
+    const doneShut = !mq && fold.has('done');
+    const sec = (cls, title, hint, rows) => rows.length ? `<div class="loc-h ${cls}"><b>${title} ${rows.length}</b><span class="cnt">${hint}</span></div><div class="loc-body">${rows.map(big).join('')}</div>` : '';
+    box.innerHTML = list.length
+      ? (mq ? `<div class="stk-sum"><b>검색 결과 ${list.length}건${list.length >= 300 ? ' (300건까지)' : ''}</b></div>` : '')
+        + sec('h-rej', '반려', '확인 후 다시 요청하세요', rejs) + sec('h-pend', '승인 대기', '사무실 확인 중', pends)
+        + (dones.length ? `<button type="button" class="loc-h ${doneShut ? 'shut' : ''}" data-mk="done"><span class="chev">›</span><b>처리 완료 ${dones.length}</b><span class="cnt">${mq ? '' : '최근 기록'}</span></button><div class="loc-body ${doneShut ? 'hidden' : ''}">${dones.map(small).join('')}</div>` : '')
       : `<div class="empty">${mq ? '검색된 기록이 없습니다.' : '아직 모바일로 처리한 기록이 없습니다.'}</div>`;
     const saveFold = () => store.set('mineFold', JSON.stringify([...fold]));
     const setShut = (h, shut) => {
@@ -844,6 +845,7 @@ async function loadMine() {
       shut ? fold.add(h.dataset.mk) : fold.delete(h.dataset.mk);
     };
     bindFold(box, '[data-mk]', '[data-mfold]', setShut, saveFold);
+    $$('.mr > .it', box).forEach(it => it.onclick = () => it.nextElementSibling.classList.toggle('hidden'));
     $$('[data-cancel]', box).forEach(b => b.onclick = async (e) => {
       e.stopPropagation();
       const [col, id] = b.dataset.cancel.split('|');
@@ -856,9 +858,9 @@ async function loadMine() {
     // 반려된 기록: 메시지(+필요하면 수량 수정) 보내고 다시 승인 요청
     $$('[data-resub]', box).forEach(b => b.onclick = (e) => {
       e.stopPropagation();
-      const it = b.closest('.it');
-      const nx = it.nextElementSibling;
-      if (nx && nx.classList.contains('resub-form')) { nx.remove(); return; }
+      const mr = b.closest('.mr');
+      const old = mr.querySelector('.resub-form');
+      if (old) { old.remove(); return; }
       const [col, id] = b.dataset.resub.split('|');
       const o = list.find(x => x._col === col && String(x.id) === id);
       if (!o) return;
@@ -868,7 +870,7 @@ async function loadMine() {
         <label class="fld">사무실에 보낼 메시지<input class="rs-msg" placeholder="예) 수량 다시 확인했습니다 / 위치 맞습니다" /></label>
         <label class="fld"><span>수량 <span class="muted" style="font-weight:400">(고칠 때만 바꾸세요)</span></span><input class="rs-qty" type="number" inputmode="decimal" step="any" value="${esc(o.origQty ?? o.qty)}" /></label>
         <div class="btns"><button type="button" class="btn rs-close">닫기</button><button type="button" class="btn primary rs-ok">재승인 요청 보내기</button></div>`;
-      it.after(f);
+      mr.append(f);
       f.querySelector('.rs-msg').focus();
       f.querySelector('.rs-close').onclick = () => f.remove();
       f.querySelector('.rs-ok').onclick = async (ev) => {
