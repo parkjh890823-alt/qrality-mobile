@@ -135,7 +135,9 @@ async function rpc(fn, ...args) {
 }
 
 // ---------- 화면 전환 ----------
+const PAGE_TITLE = { pgScan: 'QR 스캔', pgStock: '재고 조회', pgMine: '내 기록', pgDone: '출고 완료' };
 function show(page) {
+  if ($('#pgTitle')) $('#pgTitle').textContent = PAGE_TITLE[page] || '';
   if (page !== 'pgScan') stopLiveCam();
   else if (camWanted) setTimeout(startLiveCam, 0); // 스캔 화면으로 돌아오면 카메라 자동 재시작
   $$('.page').forEach(p => p.classList.toggle('hidden', p.id !== page));
@@ -276,7 +278,7 @@ if ('BarcodeDetector' in window) {
 async function startLiveCam() {
   if (camStream) return;
   if (!window.isSecureContext) {
-    $('#scanStatus').innerHTML = '<div class="notice err">실시간 카메라는 <b>https://</b> 주소로 접속해야 켜집니다.<br/>지금은 ' + esc(location.protocol) + '// 주소라 폰이 카메라를 막고 있습니다.<br/><small>지금은 아래 [사진 찍어서 QR 읽기]를 쓰거나, https 주소로 접속하세요.</small></div>';
+    $('#scanStatus').innerHTML = '<div class="notice err">실시간 카메라는 <b>https://</b> 주소로 접속해야 켜집니다.<br/>지금은 ' + esc(location.protocol) + '// 주소라 폰이 카메라를 막고 있습니다.<br/><small>지금은 위의 [사진] 버튼으로 QR을 찍거나, https 주소로 접속하세요.</small></div>';
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -301,7 +303,7 @@ async function startLiveCam() {
     $('#scanActions').classList.add('hidden');
     camTimer = setInterval(scanVideoFrame, detector ? 60 : 120);
   } catch (e) {
-    toast('카메라 권한이 없거나 HTTPS 연결이 필요합니다. 아래 [사진 찍어서 QR 읽기]를 이용하세요.', true);
+    toast('카메라 권한이 없거나 HTTPS 연결이 필요합니다. [사진] 버튼으로 QR을 찍어 주세요.', true);
   }
 }
 
@@ -413,7 +415,7 @@ $('#camInput').addEventListener('change', async (e) => {
     const text = await decode(img);
     if (!text) {
       vibrate([80, 60, 80]); beep(false);
-      st.innerHTML = '<div class="notice err">사진에서 QR을 찾지 못했습니다.<br/>QR을 <b>사진 가운데</b>에 두고 가까이서 다시 찍어주세요.<br/><small>모니터 화면보다 출력한 라벨이 잘 읽힙니다. 급하면 아래 [코드 직접 입력]을 쓰세요.</small></div>';
+      st.innerHTML = '<div class="notice err">사진에서 QR을 찾지 못했습니다.<br/>QR을 <b>사진 가운데</b>에 두고 가까이서 다시 찍어주세요.<br/><small>모니터 화면보다 출력한 라벨이 잘 읽힙니다. 급하면 위 입력칸에 품목코드를 직접 넣으세요.</small></div>';
       return;
     }
     await lookup(text);
@@ -429,7 +431,8 @@ $('#codeForm').addEventListener('submit', async (e) => {
 });
 
 // ---------- 스캔 결과 분기 (출고 / 입고 / 재고확인 / 재고조사) ----------
-const itemHtml = (s, i) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${esc(s.itemCode)} · ${esc(spec(s))}</span><span>${esc(s.location)}${s.lot ? ' · Lot ' + esc(s.lot) : ''}</span></div><div class="q">${fmt(s.qty)}<small>${esc(s.unit || 'EA')}</small></div></div>`;
+// 두 줄 목록: 품명 / 규격 · Lot. 위치·코드는 필요한 화면에서만(o.loc, o.code)
+const itemHtml = (s, i, o = {}) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${[o.loc && s.location, spec(s), s.lot && 'Lot ' + s.lot, o.code && s.itemCode].filter(Boolean).map(esc).join(' · ')}</span></div><div class="q">${fmt(s.qty)}<small>${esc(s.unit || 'EA')}</small></div></div>`;
 
 async function lookup(text, opts = {}) {
   const quiet = !!opts.quiet; // 연속 스캔: 큰 안내 박스 없이 짧은 알림 1개만
@@ -483,7 +486,7 @@ async function lookup(text, opts = {}) {
     if (!quiet || r.hits.length > 1) st.innerHTML = '';
 
     if (r.hits.length === 1) return handleStockPick(r.hits[0]);
-    st.innerHTML = `<div class="card"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i)).join('')}</div></div>`;
+    st.innerHTML = `<div class="card flush"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i, { loc: true, code: true })).join('')}</div></div>`;
     $$('[data-i]', st).forEach(el => el.onclick = () => { st.innerHTML = ''; handleStockPick(r.hits[Number(el.dataset.i)]); });
   } catch (err) {
     beep(false);
@@ -532,16 +535,16 @@ function renderMoveForm(s) {
       <b style="font-size:17px">${esc(s.itemName)}</b>
       <div class="muted" style="font-size:13px">${esc(s.itemCode)} · 지금 위치 <b>${esc(s.location)}</b>${s.lot ? ' · Lot ' + esc(s.lot) : ''} · 현재고 ${fmt(s.qty)} ${esc(s.unit || 'EA')}</div>
     </div>
-    <label class="fld">이동 수량 <span class="req">*</span>
+    <div class="row2"><label class="fld"><span>이동 수량 <span class="req">*</span></span>
       <div class="stepper">
         <button type="button" id="mvDec">−</button>
         <input id="mvQty" type="number" inputmode="decimal" value="${esc(s.qty)}" />
         <button type="button" id="mvInc">+</button>
       </div>
     </label>
-    <label class="fld">새 보관위치 <span class="req">*</span>
+    <label class="fld"><span>새 보관위치 <span class="req">*</span></span>
       <select id="mvTo"><option value="">선택</option>${locs.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')}</select>
-    </label>
+    </label></div>
     <label class="fld">메모<input id="mvMemo" placeholder="(선택)" /></label>
     <button type="button" class="btn primary big" id="btnDoMove" style="background:#b45309;border-color:#b45309">위치이동 요청</button>
     <p class="muted" style="font-size:12.5px;margin:10px 0 0">사무실에서 승인하면 실제로 위치가 바뀝니다.</p>
@@ -577,19 +580,19 @@ function renderInboundForm(d) {
       <b style="font-size:17px">${esc(d.itemName)}</b>
       <div class="muted" style="font-size:13px">${esc(d.itemCode)} · ${esc(spec(d))}${d.curQty ? ` · 현재고 ${fmt(d.curQty)} ${esc(d.unit || 'EA')}` : ''}</div>
     </div>
-    <label class="fld">입고 수량 <span class="req">*</span>
+    <div class="row2"><label class="fld"><span>입고 수량 <span class="req">*</span></span>
       <div class="stepper">
         <button type="button" id="inDec">−</button>
         <input id="inQty" type="number" inputmode="decimal" value="1" />
         <button type="button" id="inInc">+</button>
       </div>
     </label>
-    <label class="fld">입고 위치 <span class="req">*</span>
+    <label class="fld"><span>입고 위치 <span class="req">*</span></span>
       <select id="inLoc">${locs.map(l => `<option value="${esc(l)}" ${l === d.location ? 'selected' : ''}>${esc(l)}</option>`).join('')}${d.location && !locs.includes(d.location) ? `<option value="${esc(d.location)}" selected>${esc(d.location)}</option>` : ''}</select>
-    </label>
-    <div class="row">
-      <label class="fld" style="flex:1">Lot<input id="inLot" value="${esc(d.lot || '')}" placeholder="선택" /></label>
-      <label class="fld" style="flex:1">마감<input id="inFin" list="dlFin" value="${esc(d.finish || '')}" placeholder="선택" /><datalist id="dlFin">${fins.map(f => `<option value="${esc(f)}"></option>`).join('')}</datalist></label>
+    </label></div>
+    <div class="row2">
+      <label class="fld">Lot<input id="inLot" value="${esc(d.lot || '')}" placeholder="선택" /></label>
+      <label class="fld">마감<input id="inFin" list="dlFin" value="${esc(d.finish || '')}" placeholder="선택" /><datalist id="dlFin">${fins.map(f => `<option value="${esc(f)}"></option>`).join('')}</datalist></label>
     </div>
     <label class="fld">메모<input id="inMemo" placeholder="입고 비고 (선택)" /></label>
     <button type="button" class="btn primary big" id="btnDoIn" style="background:var(--green);border-color:var(--green)">입고 저장</button>
@@ -631,7 +634,7 @@ function renderCountForm(s) {
       <span>전산 재고: <b>${fmt(s.qty)} ${esc(s.unit || 'EA')}</b></span>
       <span id="cntDiff" class="badge g">일치</span>
     </div>
-    <label class="fld">실사 수량 <span class="req">*</span>
+    <label class="fld"><span>실사 수량 <span class="req">*</span></span>
       <div class="stepper">
         <button type="button" id="cntDec">−</button>
         <input id="cntQty" type="number" inputmode="decimal" value="${esc(s.qty)}" />
@@ -699,6 +702,15 @@ function dateLabel(d) {
   const t = new Date(d + 'T00:00:00');
   return isNaN(t) ? d : `${t.getMonth() + 1}월 ${t.getDate()}일 (${WD[t.getDay()]})`;
 }
+// 묶음 접기/펼치기. '모두' 버튼은 하나: 하나라도 펼쳐져 있으면 '모두 접기', 다 접혀 있으면 '모두 펼치기'
+function bindFold(box, headSel, allSel, setShut, saveFold) {
+  const heads = $$(headSel, box), all = $(allSel, box);
+  const anyOpen = () => heads.some(h => !h.classList.contains('shut'));
+  const label = () => { if (all) all.textContent = anyOpen() ? '모두 접기' : '모두 펼치기'; };
+  heads.forEach(h => h.onclick = () => { setShut(h, !h.classList.contains('shut')); saveFold(); label(); });
+  if (all) all.onclick = () => { const shut = anyOpen(); heads.forEach(h => setShut(h, shut)); saveFold(); label(); };
+  label();
+}
 async function loadStock() {
   const box = $('#stockList');
   if (!$('#stkMonth').options.length) initStockBar();
@@ -715,19 +727,13 @@ async function loadStock() {
     let fold; try { fold = new Set(JSON.parse(store.get('stockFold', '[]'))); } catch (_) { fold = new Set(); }
     const totQ = list.reduce((a, s) => a + num(s.qty), 0);
     const totA = list.reduce((a, s) => a + num(s.area), 0);
-    const sum = list.length ? `<div class="stk-sum">
-        <div><span>${searching ? '검색 결과 현재고' : '전체 현재고'}</span><b>${fmt(totQ)}</b></div>
-        <div><span>보관위치</span><b>${locs.length}곳</b></div>
-        <div><span>재고 건수</span><b>${list.length}건</b></div>
-        <div><span>면적</span><b>${fmt(Math.round(totA * 100) / 100)}㎡</b></div>
-      </div>${list.length >= 150 ? '<div class="notice info" style="margin:0">많아서 150건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}
-      ${locs.length > 1 ? '<div class="fold-all"><button type="button" class="link" data-fold="open">모두 펼치기</button><button type="button" class="link" data-fold="close">모두 접기</button></div>' : ''}` : '';
+    const sum = list.length ? `<div class="stk-sum"><b>${searching ? '검색 ' : ''}현재고 ${fmt(totQ)}</b><span>${locs.length}곳 · ${list.length}건 · ${fmt(r2(totA))}㎡</span>${locs.length > 1 ? '<button type="button" class="link" data-fold></button>' : ''}</div>${list.length >= 150 ? '<div class="notice info">많아서 150건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}` : '';
     box.innerHTML = list.length ? sum + locs.map(loc => {
       const idx = groups[loc];
       const tot = idx.reduce((a, i) => a + num(list[i].qty), 0);
       const shut = !searching && fold.has(loc);
-      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-loc="${esc(loc)}"><span class="chev">›</span><b>${esc(loc)}</b><span class="cnt">${idx.length}건 · 현재고 ${fmt(tot)}</span></button>`
-        + `<div class="loc-body ${shut ? 'hidden' : ''}">${idx.map(i => itemHtml(list[i], i)).join('')}</div>`;
+      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-loc="${esc(loc)}"><span class="chev">›</span><b>${esc(loc)}</b><span class="cnt">${idx.length}건 · <b>${fmt(tot)}</b></span></button>`
+        + `<div class="loc-body ${shut ? 'hidden' : ''}">${idx.map(i => itemHtml(list[i], i, { code: searching })).join('')}</div>`;
     }).join('') : '<div class="empty">검색된 재고가 없습니다.</div>';
     const saveFold = () => store.set('stockFold', JSON.stringify([...fold]));
     const setShut = (h, shut) => {
@@ -735,8 +741,7 @@ async function loadStock() {
       h.nextElementSibling.classList.toggle('hidden', shut);
       shut ? fold.add(h.dataset.loc) : fold.delete(h.dataset.loc);
     };
-    $$('.loc-h', box).forEach(h => h.onclick = () => { setShut(h, !h.classList.contains('shut')); saveFold(); });
-    $$('[data-fold]', box).forEach(b => b.onclick = () => { $$('.loc-h', box).forEach(h => setShut(h, b.dataset.fold === 'close')); saveFold(); });
+    bindFold(box, '.loc-h', '[data-fold]', setShut, saveFold);
     $$('[data-i]', box).forEach(el => el.onclick = () => {
       const s = list[Number(el.dataset.i)];
       tab('pgScan');
@@ -757,12 +762,7 @@ async function loadStockByDate(box) {
     const totA = list.reduce((a, s) => a + num(s.area), 0);
     const days = [...new Set(list.map(s => s.date || ''))];
     const mLabel = month === 'all' ? '전체 기간' : `${Number(month.slice(5))}월`;
-    const sum = `<div class="stk-sum">
-        <div><span>${mLabel} 입고분 현재고${searching ? ' (검색)' : ''}</span><b>${fmt(totQ)}</b></div>
-        <div><span>보관위치</span><b>${new Set(list.map(s => s.location || '')).size}곳</b></div>
-        <div><span>재고 건수</span><b>${list.length}건</b></div>
-        <div><span>면적</span><b>${fmt(Math.round(totA * 100) / 100)}㎡</b></div>
-      </div>${list.length >= 1000 ? '<div class="notice info" style="margin:0">많아서 1,000건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}`;
+    const sum = `<div class="stk-sum"><b>${mLabel} 입고분 ${fmt(totQ)}${searching ? ' (검색)' : ''}</b><span>${new Set(list.map(s => s.location || '')).size}곳 · ${list.length}건 · ${fmt(r2(totA))}㎡</span></div>${list.length >= 1000 ? '<div class="notice info">많아서 1,000건까지만 보입니다. 검색으로 좁혀 보세요.</div>' : ''}`;
     if (!list.length) {
       box.innerHTML = sum + `<div class="empty">${esc(mLabel)}에 입고된 재고(남아 있는 것)가 없습니다.<br/>위에서 다른 달을 골라 보세요.</div>`;
       return;
@@ -772,10 +772,10 @@ async function loadStockByDate(box) {
       const d = s.date || '';
       if (d !== last) {
         const same = list.filter(x => (x.date || '') === d);
-        html += `<div class="date-h"><b>${esc(dateLabel(d))}</b><span class="cnt">${same.length}건 · 현재고 ${fmt(same.reduce((a, x) => a + num(x.qty), 0))}</span></div>`;
+        html += `<div class="date-h"><b>${esc(dateLabel(d))}</b><span class="cnt">${same.length}건 · <b>${fmt(same.reduce((a, x) => a + num(x.qty), 0))}</b></span></div>`;
         last = d;
       }
-      html += itemHtml(s, i);
+      html += itemHtml(s, i, { loc: true, code: searching });
     });
     box.innerHTML = html;
     $$('[data-i]', box).forEach(el => el.onclick = () => { const s = list[Number(el.dataset.i)]; tab('pgScan'); handleStockPick(s); });
@@ -794,41 +794,41 @@ async function loadMine() {
     const list = await rpc('myRecent', { q: mq });
     const ST = { pending: ['승인 대기', 'w'], approved: ['승인됨', 'g'], edited: ['수정 승인', 'b'], rejected: ['반려', 'r'] };
     const rvBadge = (o) => {
-      let st = ST[o.review];
-      if (!st) return '';
-      if (o.review === 'pending' && num(o.resubmitCount) > 0) st = ['재승인 대기', 'w'];
-      const sent = o.review === 'pending' && o.resubmitMsg ? `<span class="resub-sent">보낸 메시지: ${esc(o.resubmitMsg)}</span>` : '';
-      const by = o.reviewedBy ? ` · 승인자: ${esc(o.reviewedBy)}` : '';
-      return `<span style="margin-top:4px"><span class="badge ${st[1]}">${st[0]}</span>${by}${o.reviewNote ? ' · ' + esc(o.reviewNote) : ''}${o.rejectReason ? ' · 사유: ' + esc(o.rejectReason) : ''}</span>${sent}`;
+      const st = o.review === 'pending' && num(o.resubmitCount) > 0 ? ['재승인 대기', 'w'] : ST[o.review];
+      return st ? `<small><span class="badge ${st[1]}">${st[0]}</span></small>` : '';
     };
-    // 카드 오른쪽 아래 버튼 (기록 취소 / 재승인 요청)
+    const rvNote = (o) => {
+      if (!ST[o.review]) return '';
+      const t = [o.reviewedBy && `승인자: ${o.reviewedBy}`, o.reviewNote, o.rejectReason && `사유: ${o.rejectReason}`].filter(Boolean).map(esc).join(' · ');
+      return (t ? `<span class="${o.review === 'rejected' ? 'rej' : ''}">${t}</span>` : '')
+        + (o.review === 'pending' && o.resubmitMsg ? `<span class="resub-sent">보낸 메시지: ${esc(o.resubmitMsg)}</span>` : '');
+    };
+    // 줄 오른쪽 끝 버튼 (기록 취소 / 재승인 요청)
     const acts = (o) => {
       const mine = o._col === 'inbound' || o._col === 'outbound' || o._col === 'moves';
       if (!mine) return '';
-      if (o.review === 'pending') return `<div class="it-acts"><button class="act-btn del" type="button" data-cancel="${o._col}|${esc(o.id)}">기록 취소</button></div>`;
-      if (o.review === 'rejected') return `<div class="it-acts"><button class="act-btn" type="button" data-resub="${o._col}|${esc(o.id)}">재승인 요청</button></div>`;
+      if (o.review === 'pending') return `<div class="it-acts"><button class="act-btn del" type="button" data-cancel="${o._col}|${esc(o.id)}" aria-label="기록 취소">취소</button></div>`;
+      if (o.review === 'rejected') return `<div class="it-acts"><button class="act-btn" type="button" data-resub="${o._col}|${esc(o.id)}" aria-label="재승인 요청">재요청</button></div>`;
       return '';
     };
     const withActs = (html, o) => { const a = acts(o); return a ? html.replace(/<\/div>\s*$/, a + '</div>') : html; };
     const one = (o) => withActs((() => {
-      if (o._col === 'inbound') {
-        return `<div class="it"><div class="m"><b><span class="badge g">입고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${esc(o.code || '')}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span>${rvBadge(o)}</div><div class="q" style="color:var(--green)">${o.review === 'rejected' ? `<s>+${fmt(o.origQty)}</s>` : '+' + fmt(o.qty)}</div></div>`;
-      }
-      if (o._col === 'moves') {
-        return `<div class="it"><div class="m"><b><span class="badge w">이동</span> ${esc(o.itemName)}</b><span>${esc(o.date)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span><span>${esc(o.from)} → <b>${esc(o.to)}</b></span>${rvBadge(o)}</div><div class="q">${fmt(o.qty)}</div></div>`;
-      }
+      const row = (cls, kind, info, q, color = '') => `<div class="it"><div class="m"><b><span class="badge ${cls}">${kind}</span> ${esc(o.itemName)}</b><span>${info.filter(Boolean).map(esc).join(' · ')}</span>${rvNote(o)}</div><div class="q"${color ? ` style="color:${color}"` : ''}>${q}${rvBadge(o)}</div></div>`;
+      const lot = o.lot && 'Lot ' + o.lot;
+      const sq = (sign) => o.review === 'rejected' ? `<s>${sign}${fmt(o.origQty)}</s>` : sign + fmt(o.qty);
+      if (o._col === 'inbound') return row('g', '입고', [o.date, o.location, lot, o.code], sq('+'), 'var(--green)');
+      if (o._col === 'moves') return row('w', '이동', [o.date, `${o.from} → ${o.to}`, lot], fmt(o.qty));
       if (o._col === 'counts') {
         const d = num(o.diff);
-        return `<div class="it"><div class="m"><b><span class="badge w">실사</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · 전산 ${fmt(o.sysQty)} → 실사 ${fmt(o.realQty)}${o.applied ? ' · 반영됨' : ''}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''}</span></div><div class="q">${d === 0 ? '일치' : (d > 0 ? '+' + fmt(d) : fmt(d))}</div></div>`;
+        return row('w', '실사', [o.date, `전산 ${fmt(o.sysQty)} → 실사 ${fmt(o.realQty)}`, o.applied && '반영됨', o.location, lot], d === 0 ? '일치' : (d > 0 ? '+' + fmt(d) : fmt(d)));
       }
-      return `<div class="it"><div class="m"><b><span class="badge b">출고</span> ${esc(o.itemName)}</b><span>${esc(o.date)} · ${o.partner ? esc(o.partner) : '거래처 미입력'}${o.site ? ' / ' + esc(o.site) : ''}</span><span>${esc(o.location)}${o.lot ? ' · Lot ' + esc(o.lot) : ''} · ${esc(o.invoice)}</span>${rvBadge(o)}</div>
-        <div class="q">${o.review === 'rejected' ? `<s>-${fmt(o.origQty)}</s>` : '-' + fmt(o.qty)}</div></div>`;
+      return row('b', '출고', [o.date, (o.partner || '거래처 미입력') + (o.site ? ' / ' + o.site : ''), o.location, lot, o.invoice], sq('-'));
     })(), o);
     // 이동 · 출고 · 입고 · 실사 별로 묶고 꺽새로 접기/펼치기
     const KINDS = [['moves', '이동'], ['outbound', '출고'], ['inbound', '입고'], ['counts', '실사']];
     let fold; try { fold = new Set(JSON.parse(store.get('mineFold', '[]'))); } catch (_) { fold = new Set(); }
     const groups = KINDS.map(([k, label]) => ({ k, label, rows: list.filter(o => o._col === k) })).filter(g => g.rows.length);
-    const head = `<div class="mine-tools"><span class="muted">${mq ? `검색 결과 ${list.length}건${list.length >= 300 ? ' (300건까지)' : ''}` : `최근 ${list.length}건`}</span>${groups.length > 1 ? '<span><button type="button" class="link" data-mfold="open">모두 펼치기</button><button type="button" class="link" data-mfold="close">모두 접기</button></span>' : ''}</div>`;
+    const head = `<div class="stk-sum"><b>${mq ? `검색 결과 ${list.length}건${list.length >= 300 ? ' (300건까지)' : ''}` : `최근 ${list.length}건`}</b>${groups.length > 1 ? '<button type="button" class="link" data-mfold></button>' : ''}</div>`;
     box.innerHTML = list.length ? head + groups.map(g => {
       const shut = !mq && fold.has(g.k);
       const pend = g.rows.filter(o => o.review === 'pending').length;
@@ -843,8 +843,7 @@ async function loadMine() {
       h.nextElementSibling.classList.toggle('hidden', shut);
       shut ? fold.add(h.dataset.mk) : fold.delete(h.dataset.mk);
     };
-    $$('[data-mk]', box).forEach(h => h.onclick = () => { setShut(h, !h.classList.contains('shut')); saveFold(); });
-    $$('[data-mfold]', box).forEach(b => b.onclick = () => { $$('[data-mk]', box).forEach(h => setShut(h, b.dataset.mfold === 'close')); saveFold(); });
+    bindFold(box, '[data-mk]', '[data-mfold]', setShut, saveFold);
     $$('[data-cancel]', box).forEach(b => b.onclick = async (e) => {
       e.stopPropagation();
       const [col, id] = b.dataset.cancel.split('|');
@@ -867,7 +866,7 @@ async function loadMine() {
       f.className = 'resub-form';
       f.innerHTML = `<div class="muted" style="font-size:13px;margin-bottom:10px">반려 사유: <b>${esc(o.rejectReason || '-')}</b>${o.reviewedBy ? ' (' + esc(o.reviewedBy) + ')' : ''}</div>
         <label class="fld">사무실에 보낼 메시지<input class="rs-msg" placeholder="예) 수량 다시 확인했습니다 / 위치 맞습니다" /></label>
-        <label class="fld">수량 <span class="muted" style="font-weight:400">(고칠 때만 바꾸세요)</span><input class="rs-qty" type="number" inputmode="decimal" step="any" value="${esc(o.origQty ?? o.qty)}" /></label>
+        <label class="fld"><span>수량 <span class="muted" style="font-weight:400">(고칠 때만 바꾸세요)</span></span><input class="rs-qty" type="number" inputmode="decimal" step="any" value="${esc(o.origQty ?? o.qty)}" /></label>
         <div class="btns"><button type="button" class="btn rs-close">닫기</button><button type="button" class="btn primary rs-ok">재승인 요청 보내기</button></div>`;
       it.after(f);
       f.querySelector('.rs-msg').focus();
@@ -911,20 +910,18 @@ function drawCart() {
   const lastP = store.get('lastPartner'), lastS = store.get('lastSite');
   const total = cart.reduce((a, c) => a + num(c.qty), 0);
   box.innerHTML = `<div class="card cart">
-    <div class="card-t row" style="justify-content:space-between;align-items:center">출고 목록 · ${cart.length}개 품목<button class="link" id="cartClear" type="button">모두 비우기</button></div>
+    <div class="card-t row" style="justify-content:space-between;align-items:center">출고 목록 ${cart.length}<button class="link" id="cartClear" type="button">모두 비우기</button></div>
     <div class="list">${cart.map((c, i) => `<div class="ci">
-      <div class="m"><b>${esc(c.s.itemName)}</b><span>${esc(c.s.location)}${c.s.lot ? ' · Lot ' + esc(c.s.lot) : ''}</span><span>현재고 ${fmt(c.s.qty)} ${esc(c.s.unit || 'EA')}</span></div>
-      <div class="ci-q">
-        <div class="stepper sm"><button type="button" data-dec="${i}">−</button><input data-q="${i}" type="number" inputmode="decimal" value="${esc(c.qty)}" /><button type="button" data-inc="${i}">+</button></div>
-        <div class="ci-links"><button class="link" type="button" data-all="${i}">전체</button><button class="link del" type="button" data-rm="${i}">삭제</button></div>
-      </div></div>`).join('')}</div>
+      <div class="m"><b>${esc(c.s.itemName)}</b><span>${esc(c.s.location)}${c.s.lot ? ' · Lot ' + esc(c.s.lot) : ''}</span><span>현재고 ${fmt(c.s.qty)}<button class="all" type="button" data-all="${i}">전체</button></span></div>
+      <div class="stepper sm"><button type="button" data-dec="${i}" aria-label="빼기">−</button><input data-q="${i}" type="number" inputmode="decimal" value="${esc(c.qty)}" /><button type="button" data-inc="${i}" aria-label="더하기">+</button></div>
+      <button class="rm" type="button" data-rm="${i}" aria-label="삭제">×</button></div>`).join('')}</div>
     <details class="more"><summary>거래처 · 현장 · 메모 <span class="muted">(선택)</span>${lastP ? ` <span class="muted">— ${esc(lastP)}</span>` : ''}</summary>
       <label class="fld">거래처<input id="cPartner" list="dlP" value="${esc(lastP)}" placeholder="비워두면 사무실에서 입력" /></label>
       <label class="fld">현장<input id="cSite" value="${esc(lastS)}" placeholder="(선택) 직접 입력" autocomplete="off" /></label>
       <label class="fld">메모<input id="cMemo" placeholder="차량번호, 특이사항 등" /></label>
       <datalist id="dlP">${partners.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
     </details>
-    <button class="btn primary big" id="goOut" type="button">${cart.length}건 출고 (총 ${fmt(total)})</button>
+    <div class="sticky-go"><button class="btn primary big" id="goOut" type="button">${cart.length}건 출고 (총 ${fmt(total)})</button></div>
   </div>`;
   const clamp = (c, v) => Math.max(0, Math.min(c.s.qty, v));
   const upd = () => { saveCart(); drawCart(); };
@@ -965,7 +962,7 @@ function showDone(rows, units) {
     <div class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
     <h2>출고 기록 완료</h2>
     <p>${esc(r0.invoice)} · ${r0.partner ? esc(r0.partner) : '거래처는 사무실에서 입력'}${r0.site ? ' / ' + esc(r0.site) : ''}</p>
-    <div class="list" style="text-align:left;margin-top:14px">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 승인 후 현재고 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
+    <div class="list boxed">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 승인 후 현재고 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
     <p style="font-size:13px;margin-top:12px"><span class="badge w">사무실 승인 대기</span> 승인되면 재고에 반영됩니다. 결과는 [내 기록]에서 볼 수 있습니다</p>
     <div class="btns"><button class="btn primary big" id="dHome">확인</button></div></div>`;
   show('pgDone');
