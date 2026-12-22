@@ -431,8 +431,8 @@ $('#codeForm').addEventListener('submit', async (e) => {
 });
 
 // ---------- 스캔 결과 분기 (출고 / 입고 / 재고확인 / 재고조사) ----------
-// 두 줄 목록: 품명 / 규격 · Lot. 위치·코드는 필요한 화면에서만(o.loc, o.code)
-const itemHtml = (s, i, o = {}) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${[o.loc && s.location, spec(s), s.lot && 'Lot ' + s.lot, o.code && s.itemCode].filter(Boolean).map(esc).join(' · ')}</span></div><div class="q">${fmt(s.qty)}<small>${esc(s.unit || 'EA')}</small></div></div>`;
+// 두 줄 목록: 품명 / 품목코드 · 규격 · Lot. 위치는 필요한 화면에서만(o.loc)
+const itemHtml = (s, i, o = {}) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${[o.loc && s.location, s.itemCode, spec(s), s.lot && 'Lot ' + s.lot].filter(Boolean).map(esc).join(' · ')}</span></div><div class="q">${fmt(s.qty)}<small>${esc(s.unit || 'EA')}</small></div></div>`;
 
 async function lookup(text, opts = {}) {
   const quiet = !!opts.quiet; // 연속 스캔: 큰 안내 박스 없이 짧은 알림 1개만
@@ -486,7 +486,7 @@ async function lookup(text, opts = {}) {
     if (!quiet || r.hits.length > 1) st.innerHTML = '';
 
     if (r.hits.length === 1) return handleStockPick(r.hits[0]);
-    st.innerHTML = `<div class="card flush"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i, { loc: true, code: true })).join('')}</div></div>`;
+    st.innerHTML = `<div class="card flush"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i, { loc: true })).join('')}</div></div>`;
     $$('[data-i]', st).forEach(el => el.onclick = () => { st.innerHTML = ''; handleStockPick(r.hits[Number(el.dataset.i)]); });
   } catch (err) {
     beep(false);
@@ -733,7 +733,7 @@ async function loadStock() {
       const tot = idx.reduce((a, i) => a + num(list[i].qty), 0);
       const shut = !searching && fold.has(loc);
       return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-loc="${esc(loc)}"><span class="chev">›</span><b>${esc(loc)}</b><span class="cnt">${idx.length}건 · <b>${fmt(tot)}</b></span></button>`
-        + `<div class="loc-body ${shut ? 'hidden' : ''}">${idx.map(i => itemHtml(list[i], i, { code: searching })).join('')}</div>`;
+        + `<div class="loc-body ${shut ? 'hidden' : ''}">${idx.map(i => itemHtml(list[i], i)).join('')}</div>`;
     }).join('') : '<div class="empty">검색된 재고가 없습니다.</div>';
     const saveFold = () => store.set('stockFold', JSON.stringify([...fold]));
     const setShut = (h, shut) => {
@@ -775,7 +775,7 @@ async function loadStockByDate(box) {
         html += `<div class="date-h"><b>${esc(dateLabel(d))}</b><span class="cnt">${same.length}건 · <b>${fmt(same.reduce((a, x) => a + num(x.qty), 0))}</b></span></div>`;
         last = d;
       }
-      html += itemHtml(s, i, { loc: true, code: searching });
+      html += itemHtml(s, i, { loc: true });
     });
     box.innerHTML = html;
     $$('[data-i]', box).forEach(el => el.onclick = () => { const s = list[Number(el.dataset.i)]; tab('pgScan'); handleStockPick(s); });
