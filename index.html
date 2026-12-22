@@ -90,11 +90,11 @@
           </button>
         </div>
 
-        <!-- 코드 직접 입력 · 사진으로 읽기 (한 줄) -->
+        <!-- 코드 직접 입력. 사진 버튼은 카메라를 켤 수 없을 때만 보임 (showPhotoBtn) -->
         <div class="row code-row">
           <form id="codeForm" class="row"><input id="codeInput" placeholder="품목코드 · Lot 입력" aria-label="품목코드 · Lot 직접 입력"
               autocapitalize="characters" /><button class="btn">조회</button></form>
-          <label class="btn photo-fallback">
+          <label class="btn photo-fallback hidden" id="photoBtn">
             <input id="camInput" type="file" accept="image/*" capture="environment" hidden />
             <svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="3.5" /></svg>사진
           </label>
@@ -147,7 +147,7 @@
   <canvas id="cv" hidden></canvas>
   <script src="config.js"></script>
   <script src="vendor/jsQR.js"></script>
-  <script src="app.js?v=20261222d"></script>
+  <script src="app.js?v=20261222e"></script>
 </body>
 
 </html>
