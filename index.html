@@ -12,7 +12,7 @@
   <link rel="icon" href="icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <title>오희마블 재고관리</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261222" />
 </head>
 
 <body>
@@ -47,11 +47,10 @@
   <!-- 앱 -->
   <section id="scrApp" class="scr hidden">
     <header class="top">
-      <div class="who">
-        <div class="mark sm img"><img src="icon-192.png" alt="오희마블" /></div>
-        <div><b id="uName">-</b><span id="uRole"></span></div>
+      <b id="pgTitle">QR 스캔</b>
+      <div class="who"><b id="uName">-</b><span id="uRole"></span>
+        <button id="btnLogout" class="link" type="button" aria-label="로그아웃"><svg viewBox="0 0 24 24"><path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2M9 12h12M18 9l3 3-3 3" /></svg></button>
       </div>
-      <button id="btnLogout" class="link">로그아웃</button>
     </header>
 
     <main id="pages">
@@ -89,39 +88,38 @@
             <b id="scanTitle">실시간 QR 스캔 시작</b>
             <span id="scanSub">카메라를 대면 즉시 인식됩니다</span>
           </button>
-          <label class="photo-fallback">
+        </div>
+
+        <!-- 코드 직접 입력 · 사진으로 읽기 (한 줄) -->
+        <div class="row code-row">
+          <form id="codeForm" class="row"><input id="codeInput" placeholder="품목코드 · Lot 입력" aria-label="품목코드 · Lot 직접 입력"
+              autocapitalize="characters" /><button class="btn">조회</button></form>
+          <label class="btn photo-fallback">
             <input id="camInput" type="file" accept="image/*" capture="environment" hidden />
-            <span>또는 사진 찍어서 QR 읽기</span>
+            <svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="3.5" /></svg>사진
           </label>
         </div>
 
         <div id="scanStatus"></div>
         <div id="workBox"></div>
         <div id="cartBox"></div>
-
-        <div class="card">
-          <div class="card-t">코드 직접 입력</div>
-          <form id="codeForm" class="row"><input id="codeInput" placeholder="품목코드 · Lot 입력"
-              autocapitalize="characters" /><button class="btn">조회</button></form>
-        </div>
       </div>
 
       <!-- 재고 조회 -->
       <div id="pgStock" class="page hidden">
         <div class="search">
           <div class="stk-bar">
-            <div class="seg" id="stkMode"><button type="button" data-mode="loc">위치별</button><button type="button" data-mode="date">날짜별</button></div>
+            <input id="stockQ" type="search" placeholder="품명 · 코드 · Lot · 위치" />
+            <div class="seg" id="stkMode"><button type="button" data-mode="loc">위치</button><button type="button" data-mode="date">날짜</button></div>
             <select id="stkMonth" class="hidden" aria-label="입고 월"></select>
           </div>
-          <input id="stockQ" type="search" placeholder="품명 · 코드 · Lot · 위치 검색" />
         </div>
         <div id="stockList" class="list"></div>
       </div>
 
       <!-- 내 기록 -->
       <div id="pgMine" class="page hidden">
-        <div class="card-t pad">내가 모바일로 처리한 기록</div>
-        <div class="search"><input id="mineQ" type="search" placeholder="품명 · 코드 · Lot · 위치 · 거래처 검색 (지난 기록 전체)" /></div>
+        <div class="search"><input id="mineQ" type="search" placeholder="지난 기록 검색 (품명 · Lot · 거래처)" /></div>
         <div id="mineList" class="list"></div>
       </div>
 
@@ -133,11 +131,11 @@
       <button data-tab="pgScan" class="on"><svg viewBox="0 0 24 24">
           <path
             d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10" />
-        </svg>QR 스캔</button>
+        </svg>스캔</button>
       <button data-tab="pgStock"><svg viewBox="0 0 24 24">
           <path d="M21 8 12 3 3 8v8l9 5 9-5z" />
           <path d="m3 8 9 5 9-5M12 13v8" />
-        </svg>재고 조회</button>
+        </svg>재고</button>
       <button data-tab="pgMine"><svg viewBox="0 0 24 24">
           <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
           <path d="M3 3v5h5M12 7v5l3 2" />
@@ -149,7 +147,7 @@
   <canvas id="cv" hidden></canvas>
   <script src="config.js"></script>
   <script src="vendor/jsQR.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261222"></script>
 </body>
 
 </html>
