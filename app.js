@@ -312,13 +312,17 @@ if ('BarcodeDetector' in window) {
   try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (_) {}
 }
 
+// 사진으로 QR 읽기: 평소에는 숨기고, 카메라를 켤 수 없을 때만 보여 준다
+const showPhotoBtn = (on) => $('#photoBtn').classList.toggle('hidden', !on);
 async function startLiveCam() {
   if (camStream) return;
   if (!window.isSecureContext) {
+    showPhotoBtn(true);
     $('#scanStatus').innerHTML = '<div class="notice err">실시간 카메라는 <b>https://</b> 주소로 접속해야 켜집니다.<br/>지금은 ' + esc(location.protocol) + '// 주소라 폰이 카메라를 막고 있습니다.<br/><small>지금은 위의 [사진] 버튼으로 QR을 찍거나, https 주소로 접속하세요.</small></div>';
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showPhotoBtn(true);
     $('#scanStatus').innerHTML = '<div class="notice err">이 브라우저는 실시간 카메라를 지원하지 않습니다.<br/><small>카카오톡 등 앱 안의 브라우저라면 크롬(안드로이드)이나 사파리(아이폰)로 열어 주세요.</small></div>';
     return;
   }
@@ -338,9 +342,11 @@ async function startLiveCam() {
     } catch (_) {}
     $('#liveCamWrap').classList.remove('hidden');
     $('#scanActions').classList.add('hidden');
+    showPhotoBtn(false);
     camTimer = setInterval(scanVideoFrame, detector ? 60 : 120);
   } catch (e) {
-    toast('카메라 권한이 없거나 HTTPS 연결이 필요합니다. [사진] 버튼으로 QR을 찍어 주세요.', true);
+    showPhotoBtn(true);
+    toast('카메라를 켤 수 없습니다. 폰 설정에서 카메라 권한을 허용하거나 [사진] 버튼으로 QR을 찍어 주세요.', true);
   }
 }
 
