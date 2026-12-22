@@ -12,7 +12,7 @@
   <link rel="icon" href="icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <title>오희마블 재고관리</title>
-  <link rel="stylesheet" href="style.css?v=20261222c" />
+  <link rel="stylesheet" href="style.css?v=20261222f" />
 </head>
 
 <body>
@@ -92,7 +92,7 @@
 
         <!-- 코드 직접 입력. 사진 버튼은 카메라를 켤 수 없을 때만 보임 (showPhotoBtn) -->
         <div class="row code-row">
-          <form id="codeForm" class="row"><input id="codeInput" placeholder="품목코드 · Lot 입력" aria-label="품목코드 · Lot 직접 입력"
+          <form id="codeForm" class="row"><input id="codeInput" placeholder="제품명 · 코드 · Lot" aria-label="제품명 · 품목코드 · Lot 직접 입력"
               autocapitalize="characters" /><button class="btn">조회</button></form>
           <label class="btn photo-fallback hidden" id="photoBtn">
             <input id="camInput" type="file" accept="image/*" capture="environment" hidden />
@@ -143,11 +143,19 @@
     </nav>
   </section>
 
+  <!-- 재고 탭에서 재고를 누르면 뜨는 팝업 (openSheet) -->
+  <div id="sheet" class="hidden" role="dialog" aria-modal="true" aria-label="재고 상세">
+    <div class="sheet-p">
+      <div class="sheet-t"><b>재고 상세</b><button type="button" class="link" id="sheetX" aria-label="닫기">닫기</button></div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+
   <div id="toast"></div>
   <canvas id="cv" hidden></canvas>
   <script src="config.js"></script>
   <script src="vendor/jsQR.js"></script>
-  <script src="app.js?v=20261222e"></script>
+  <script src="app.js?v=20261222g"></script>
 </body>
 
 </html>
