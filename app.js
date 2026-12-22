@@ -151,6 +151,43 @@ function tab(page) {
   if (page === 'pgMine') loadMine();
 }
 
+// ---------- 폰 뒤로가기 ----------
+// 뒤로가기는 한 단계씩: 완료·재고·내 기록 → 스캔 화면, 입력창·결과 → 닫기, 카메라 → 끄기, 첫 화면 → 안내 후 한 번 더 누르면 종료.
+// 브라우저 기록을 미리 BACK_N칸 쌓아 두고(화면을 누를 때만 쌓을 수 있음 — 크롬 규칙) 한 칸씩 쓴다. 담아 둔 출고 목록은 그대로 둔다
+const BACK_N = 4;
+let backD = (history.state && history.state.d) || 0;
+let backSkip = false;
+function armBack() {
+  if (!META) return;
+  while (backD < BACK_N) history.pushState({ d: ++backD }, '');
+}
+function leaveNext() { // 다음 뒤로가기에서 바로 나가지도록 쌓아 둔 칸을 비움
+  if (backD > 0) { backSkip = true; history.go(-backD); }
+}
+function backStep() {
+  if ($('#pgScan').classList.contains('hidden')) {
+    const done = !$('#pgDone').classList.contains('hidden');
+    tab('pgScan');
+    if (done) setMode('out');
+    return true;
+  }
+  if ($('#workBox').innerHTML.trim()) { $('#workBox').innerHTML = ''; $('#scanStatus').innerHTML = ''; return true; }
+  if (camWanted || camStream) { camWanted = false; stopLiveCam(); return true; }
+  return false;
+}
+document.addEventListener('click', armBack, true);
+window.addEventListener('popstate', (e) => {
+  const d = (e.state && e.state.d) || 0;
+  const back = d < backD;
+  backD = d;
+  if (backSkip) { backSkip = false; return; }
+  if (!back) return;
+  if (!META) return leaveNext(); // 로그인 화면
+  if (backStep()) return;
+  toast('한 번 더 누르면 종료됩니다');
+  leaveNext();
+});
+
 // ---------- 모드 전환 (출고 / 입고 / 재고확인 / 재고조사) ----------
 const MODE_META = {
   out:   { title: '실시간 QR 출고 스캔', sub: 'QR을 비추면 출고 목록에 연속으로 담깁니다', hint: '[출고] QR을 비추면 목록에 자동 추가', cls: '' },
