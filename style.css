@@ -1248,3 +1248,87 @@ select {
   margin: -6px 0;
   padding: 6px 0
 }
+
+/* 내 기록: 반려 → 승인 대기 → 처리 완료 (2026-12-22) */
+div.loc-h {
+  cursor: default
+}
+
+.h-rej b {
+  color: var(--red)
+}
+
+.h-pend b {
+  color: #9a5f0c
+}
+
+.mr {
+  border-bottom: 1px solid var(--line);
+  background: #fff
+}
+
+.mr:last-child {
+  border-bottom: 0
+}
+
+.mr > .it {
+  border-bottom: 0;
+  min-height: 42px;
+  cursor: pointer
+}
+
+.mr .m b i {
+  margin-right: 6px;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted)
+}
+
+.mr .q {
+  font-size: 16.5px
+}
+
+.mr .dt {
+  flex: none;
+  width: 38px;
+  font-size: 13px;
+  color: var(--muted)
+}
+
+.mr > .it > .badge {
+  flex: none
+}
+
+.it .m > .badge {
+  display: inline-block;
+  color: #9a5f0c;
+  font-size: 11.5px;
+  padding: 1px 7px
+}
+
+.mr-d {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  padding: 8px 12px 10px;
+  background: var(--panel-2);
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  overflow-wrap: anywhere
+}
+
+.mr-d span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted)
+}
+
+.mr-d b {
+  font-weight: 600
+}
+
+.mr .resub-form {
+  border-top: 1px solid var(--line);
+  border-bottom: 0
+}
