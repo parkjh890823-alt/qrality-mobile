@@ -807,7 +807,7 @@ async function loadStock() {
       const idx = groups[loc];
       const tot = idx.reduce((a, i) => a + num(list[i].qty), 0);
       const shut = !searching && fold.has(loc);
-      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-loc="${esc(loc)}"><span class="chev">›</span><b>${esc(loc)}</b><span class="cnt">${idx.length}건 · <b>${fmt(tot)}</b></span></button>`
+      return `<button type="button" class="loc-h ${shut ? 'shut' : ''}" data-loc="${esc(loc)}"><span class="chev">›</span><b>${esc(loc)}</b><span class="cnt">${idx.length}건 · 합계 <b>${fmt(tot)}</b></span></button>`
         + `<div class="loc-body ${shut ? 'hidden' : ''}">${idx.map(i => itemHtml(list[i], i)).join('')}</div>`;
     }).join('') : '<div class="empty">검색된 재고가 없습니다.</div>';
     const saveFold = () => store.set('stockFold', JSON.stringify([...fold]));
@@ -843,7 +843,7 @@ async function loadStockByDate(box) {
       const d = s.date || '';
       if (d !== last) {
         const same = list.filter(x => (x.date || '') === d);
-        html += `<div class="date-h"><b>${esc(dateLabel(d))}</b><span class="cnt">${same.length}건 · <b>${fmt(same.reduce((a, x) => a + num(x.qty), 0))}</b></span></div>`;
+        html += `<div class="date-h"><b>${esc(dateLabel(d))}</b><span class="cnt">${same.length}건 · 합계 <b>${fmt(same.reduce((a, x) => a + num(x.qty), 0))}</b></span></div>`;
         last = d;
       }
       html += itemHtml(s, i, { loc: true });
@@ -966,36 +966,43 @@ function addToCart(st) {
     toast(`${st.itemName} 수량 +1 → ${fmt(ex.qty)}`);
   } else {
     cart.push({ key: st.key, qty: Math.min(1, st.qty), s: st });
-    toast(`담김: ${st.itemName} (현재고 ${fmt(st.qty)})`);
+    toast(`담김: ${st.itemName} (현재 재고 ${fmt(st.qty)})`);
   }
   vibrate(60);
   saveCart();
   drawCart();
 }
+// 거래처·현장·메모 입력값과 펼침 상태. 수량 변경·추가 스캔으로 목록을 다시 그려도 유지한다 (null = 지난번 값으로 시작)
+let cartForm = null;
+const cartOptText = () => [cartForm.partner, cartForm.site, cartForm.memo].map(x => x.trim()).filter(Boolean).join(' · ');
 function drawCart() {
   const box = $('#cartBox');
   if (!box) return;
   if (scanMode === 'out') {
     $('#scanTitle').textContent = cart.length ? '다음 QR 스캔 (출고)' : MODE_META.out.title;
   }
-  if (!cart.length) { box.innerHTML = ''; return; }
+  if (!cart.length) { box.innerHTML = ''; cartForm = null; return; }
   const partners = (META && META.partners) || [];
-  const lastP = store.get('lastPartner'), lastS = store.get('lastSite');
+  if (!cartForm) cartForm = { open: false, partner: store.get('lastPartner') || '', site: store.get('lastSite') || '', memo: '' };
   const total = cart.reduce((a, c) => a + num(c.qty), 0);
   box.innerHTML = `<div class="card cart">
-    <div class="card-t row" style="justify-content:space-between;align-items:center">출고 목록 ${cart.length}<button class="link" id="cartClear" type="button">모두 비우기</button></div>
+    <div class="card-t row" style="justify-content:space-between;align-items:center"><span>출고 목록 <span class="cnt-pill">${cart.length}</span></span><button class="link" id="cartClear" type="button">모두 비우기</button></div>
     <div class="list">${cart.map((c, i) => `<div class="ci">
-      <div class="m"><b>${esc(c.s.itemName)}</b><span>${esc(c.s.location)}${c.s.lot ? ' · Lot ' + esc(c.s.lot) : ''}</span><span>현재고 ${fmt(c.s.qty)}<button class="all" type="button" data-all="${i}">전체</button></span></div>
+      <div class="m"><b>${esc(c.s.itemName)}</b><span>${esc(c.s.location)}${c.s.lot ? ' · Lot ' + esc(c.s.lot) : ''}</span><span>현재 재고 ${fmt(c.s.qty)}<button class="all" type="button" data-all="${i}">전체</button></span></div>
       <div class="stepper sm"><button type="button" data-dec="${i}" aria-label="빼기">−</button><input data-q="${i}" type="number" inputmode="decimal" value="${esc(c.qty)}" /><button type="button" data-inc="${i}" aria-label="더하기">+</button></div>
       <button class="rm" type="button" data-rm="${i}" aria-label="삭제">×</button></div>`).join('')}</div>
-    <details class="more"><summary>거래처 · 현장 · 메모 <span class="muted">(선택)</span>${lastP ? ` <span class="muted">— ${esc(lastP)}</span>` : ''}</summary>
-      <label class="fld">거래처<input id="cPartner" list="dlP" value="${esc(lastP)}" placeholder="비워두면 사무실에서 입력" /></label>
-      <label class="fld">현장<input id="cSite" value="${esc(lastS)}" placeholder="(선택) 직접 입력" autocomplete="off" /></label>
-      <label class="fld">메모<input id="cMemo" placeholder="차량번호, 특이사항 등" /></label>
+    <details class="opt" id="cOpt" ${cartForm.open ? 'open' : ''}><summary><span class="t"><b>거래처 · 현장 · 메모</b><small id="cOptSum">${esc(cartOptText()) || '선택 입력 · 눌러서 펼치기'}</small></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary><div class="opt-b">
+      <label class="fld">거래처<input id="cPartner" list="dlP" value="${esc(cartForm.partner)}" placeholder="비워두면 사무실에서 입력" /></label>
+      <label class="fld">현장<input id="cSite" value="${esc(cartForm.site)}" placeholder="(선택) 직접 입력" autocomplete="off" /></label>
+      <label class="fld">메모<input id="cMemo" value="${esc(cartForm.memo)}" placeholder="차량번호, 특이사항 등" /></label>
       <datalist id="dlP">${partners.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
-    </details>
+    </div></details>
     <div class="sticky-go"><button class="btn primary big" id="goOut" type="button">${cart.length}건 출고 (총 ${fmt(total)})</button></div>
   </div>`;
+  $('#cOpt').ontoggle = (e) => { if (cartForm) cartForm.open = e.target.open; };
+  [['#cPartner', 'partner'], ['#cSite', 'site'], ['#cMemo', 'memo']].forEach(([id, k]) => {
+    $(id).oninput = (e) => { cartForm[k] = e.target.value; $('#cOptSum').textContent = cartOptText() || '선택 입력 · 눌러서 펼치기'; };
+  });
   const clamp = (c, v) => Math.max(0, Math.min(c.s.qty, v));
   const upd = () => { saveCart(); drawCart(); };
   $$('[data-dec]', box).forEach(b => b.onclick = () => { const c = cart[b.dataset.dec]; c.qty = clamp(c, num(c.qty) - 1); upd(); });
@@ -1021,7 +1028,7 @@ async function submitCart() {
     if (partner) { store.set('lastPartner', partner); if (!META.partners.includes(partner)) META.partners.push(partner); }
     store.set('lastSite', site);
     const units = Object.fromEntries(cart.map(c => [c.key, c.s.unit || 'EA']));
-    cart = []; saveCart(); lookupCache.clear();
+    cart = []; cartForm = null; saveCart(); lookupCache.clear();
     vibrate(120); beep(true);
     showDone(rows, units);
   } catch (err) {
@@ -1035,7 +1042,7 @@ function showDone(rows, units) {
     <div class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
     <h2>출고 기록 완료</h2>
     <p>${esc(r0.invoice)} · ${r0.partner ? esc(r0.partner) : '거래처는 사무실에서 입력'}${r0.site ? ' / ' + esc(r0.site) : ''}</p>
-    <div class="list boxed">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 승인 후 현재고 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
+    <div class="list boxed">${rows.map(r => `<div class="it"><div class="m"><b>${esc(r.itemName)}</b><span>${esc(r.location)}${r.lot ? ' · Lot ' + esc(r.lot) : ''} · 승인 후 현재 재고 ${fmt(r.remain)}</span></div><div class="q">-${fmt(r.qty)}<small>${esc(units[keyOfRow(r)] || 'EA')}</small></div></div>`).join('')}</div>
     <p style="font-size:13px;margin-top:12px"><span class="badge w">사무실 승인 대기</span> 승인되면 재고에 반영됩니다. 결과는 [내 기록]에서 볼 수 있습니다</p>
     <div class="btns"><button class="btn primary big" id="dHome">확인</button></div></div>`;
   show('pgDone');
