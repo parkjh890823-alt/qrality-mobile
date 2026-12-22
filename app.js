@@ -137,6 +137,7 @@ async function rpc(fn, ...args) {
 // ---------- 화면 전환 ----------
 const PAGE_TITLE = { pgScan: 'QR 스캔', pgStock: '재고 조회', pgMine: '내 기록', pgDone: '출고 완료' };
 function show(page) {
+  closeSheet();
   if ($('#pgTitle')) $('#pgTitle').textContent = PAGE_TITLE[page] || '';
   if (page !== 'pgScan') stopLiveCam();
   else if (camWanted) setTimeout(startLiveCam, 0); // 스캔 화면으로 돌아오면 카메라 자동 재시작
@@ -152,11 +153,11 @@ function tab(page) {
 }
 
 // ---------- 폰 뒤로가기 ----------
-// 뒤로가기는 한 단계씩: 완료·재고·내 기록 → 스캔 화면, 입력창·결과 → 닫기, 카메라 → 끄기, 첫 화면 → 안내 후 한 번 더 누르면 종료.
+// 뒤로가기는 한 단계씩: 재고 팝업 → 닫기, 완료·재고·내 기록 → 스캔 화면, 입력창·결과 → 닫기, 카메라 → 끄기, 첫 화면 → 안내 후 한 번 더 누르면 종료.
 // 브라우저 기록을 미리 BACK_N칸 쌓아 두고(화면을 누를 때만 쌓을 수 있음 — 크롬 규칙) 한 칸씩 쓴다. 담아 둔 출고 목록은 그대로 둔다
-const BACK_N = 4;
+const BACK_N = 5;
 let backD = (history.state && history.state.d) || 0;
-let backSkip = false;
+let backSkip = false; try { history.scrollRestoration = 'manual'; } catch (_) {} // 뒤로가기 때 목록 위치가 튀지 않게
 function armBack() {
   if (!META) return;
   while (backD < BACK_N) history.pushState({ d: ++backD }, '');
@@ -165,13 +166,14 @@ function leaveNext() { // 다음 뒤로가기에서 바로 나가지도록 쌓�
   if (backD > 0) { backSkip = true; history.go(-backD); }
 }
 function backStep() {
+  if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return true; }
   if ($('#pgScan').classList.contains('hidden')) {
     const done = !$('#pgDone').classList.contains('hidden');
     tab('pgScan');
     if (done) setMode('out');
     return true;
   }
-  if ($('#workBox').innerHTML.trim()) { $('#workBox').innerHTML = ''; $('#scanStatus').innerHTML = ''; return true; }
+  if ($('#workBox').innerHTML.trim() || $('#scanStatus .list')) { $('#workBox').innerHTML = ''; $('#scanStatus').innerHTML = ''; return true; }
   if (camWanted || camStream) { camWanted = false; stopLiveCam(); return true; }
   return false;
 }
@@ -230,6 +232,7 @@ async function start() {
   }
 }
 function showLogin(msg = '') {
+  closeSheet();
   camWanted = false;
   stopLiveCam();
   updateConnBadge();
@@ -314,8 +317,9 @@ if ('BarcodeDetector' in window) {
 
 // 사진으로 QR 읽기: 평소에는 숨기고, 카메라를 켤 수 없을 때만 보여 준다
 const showPhotoBtn = (on) => $('#photoBtn').classList.toggle('hidden', !on);
+let camStarting = false;
 async function startLiveCam() {
-  if (camStream) return;
+  if (camStream || camStarting) return;
   if (!window.isSecureContext) {
     showPhotoBtn(true);
     $('#scanStatus').innerHTML = '<div class="notice err">실시간 카메라는 <b>https://</b> 주소로 접속해야 켜집니다.<br/>지금은 ' + esc(location.protocol) + '// 주소라 폰이 카메라를 막고 있습니다.<br/><small>지금은 위의 [사진] 버튼으로 QR을 찍거나, https 주소로 접속하세요.</small></div>';
@@ -326,6 +330,7 @@ async function startLiveCam() {
     $('#scanStatus').innerHTML = '<div class="notice err">이 브라우저는 실시간 카메라를 지원하지 않습니다.<br/><small>카카오톡 등 앱 안의 브라우저라면 크롬(안드로이드)이나 사파리(아이폰)로 열어 주세요.</small></div>';
     return;
   }
+  camStarting = true; // 화면·모드가 같이 바뀔 때 두 번 켜지지 않게
   try {
     camStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -347,7 +352,7 @@ async function startLiveCam() {
   } catch (e) {
     showPhotoBtn(true);
     toast('카메라를 켤 수 없습니다. 폰 설정에서 카메라 권한을 허용하거나 [사진] 버튼으로 QR을 찍어 주세요.', true);
-  }
+  } finally { camStarting = false; }
 }
 
 function stopLiveCam() {
@@ -470,7 +475,7 @@ $('#codeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const v = $('#codeInput').value.trim();
   if (!v) return;
-  await lookup(v);
+  await lookup(v, { search: true });
 });
 
 // ---------- 스캔 결과 분기 (출고 / 입고 / 재고확인 / 재고조사) ----------
@@ -486,13 +491,25 @@ async function lookup(text, opts = {}) {
     const c = quiet && lookupCache.get(text);
     if (c && Date.now() - c.t < 10000) r = c.r;
     else {
-      r = await rpc('scanLookup', text);
+      r = opts.search ? await rpc('scanLookup', text, { search: true }) : await rpc('scanLookup', text);
       if (quiet) lookupCache.set(text, { t: Date.now(), r });
     }
     $('#codeInput').value = '';
 
     // 입고 모드는 현재 재고가 0이어도 QR/품목 마스터 정보로 바로 입고 가능
     if (scanMode === 'in') {
+      if (r.search) { // 제품명 일부로 찾음: 품목을 고르면 그 코드로 다시 조회
+        const seen = new Map();
+        (r.items || []).forEach(x => seen.set(x.code, { ...x, itemName: x.name, itemCode: x.code }));
+        (r.hits || []).forEach(x => { if (!seen.has(x.itemCode)) seen.set(x.itemCode, x); });
+        const c = [...seen.values()];
+        if (c.length === 1) return lookup(c[0].itemCode);
+        if (c.length) {
+          st.innerHTML = `<div class="card flush"><div class="card-t">어느 품목인가요? <small class="muted">${c.length}건${c.length >= 50 ? ' (더 자세히 입력하면 좁혀집니다)' : ''}</small></div><div class="list">${c.map((s, i) => `<div class="it" data-i="${i}"><div class="m"><b>${esc(s.itemName)}</b><span>${[s.itemCode, spec(s)].filter(Boolean).map(esc).join(' · ')}</span></div></div>`).join('')}</div></div>`;
+          $$('[data-i]', st).forEach(el => el.onclick = () => lookup(c[Number(el.dataset.i)].itemCode));
+          return;
+        }
+      }
       const base = (r.hits && r.hits[0]) || null;
       const p = r.parsed || {};
       const it = r.item || {};
@@ -522,14 +539,15 @@ async function lookup(text, opts = {}) {
     if (!r.hits || !r.hits.length) {
       vibrate([80, 60, 80]); beep(false);
       if (quiet) return toast('현재 재고가 없는 QR입니다', true);
-      st.innerHTML = `<div class="notice err">현재 재고가 없습니다.<br/><small>${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</small></div>`;
+      st.innerHTML = `<div class="notice err">${r.search && !(r.items || []).length ? '검색된 제품이 없습니다.' : '현재 재고가 없습니다.'}<br/><small>${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</small></div>`;
       return;
     }
     vibrate(60); beep(true);
     if (!quiet || r.hits.length > 1) st.innerHTML = '';
 
-    if (r.hits.length === 1) return handleStockPick(r.hits[0]);
-    st.innerHTML = `<div class="card flush"><div class="card-t">어느 재고인가요?</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i, { loc: true })).join('')}</div></div>`;
+    // 제품명으로 찾은 출고는 1건이어도 확인하고 담는다 (다른 자재가 바로 담기지 않게)
+    if (r.hits.length === 1 && !(r.search && scanMode === 'out')) return handleStockPick(r.hits[0]);
+    st.innerHTML = `<div class="card flush"><div class="card-t">어느 재고인가요?${r.search ? ` <small class="muted">${r.hits.length}건${r.hits.length >= 50 ? ' (더 자세히 입력하면 좁혀집니다)' : ''}</small>` : ''}</div><div class="list">${r.hits.map((s, i) => itemHtml(s, i, { loc: true })).join('')}</div></div>`;
     $$('[data-i]', st).forEach(el => el.onclick = () => { st.innerHTML = ''; handleStockPick(r.hits[Number(el.dataset.i)]); });
   } catch (err) {
     beep(false);
@@ -547,9 +565,8 @@ function handleStockPick(s) {
 }
 
 // ---------- 모드 2: QR 재고확인 ----------
-function renderStockCheck(s) {
-  const canStaff = META && LEVEL[META.user.role] >= LEVEL.staff;
-  $('#workBox').innerHTML = `<div class="hero">
+function renderStockCheck(s, box = $('#workBox')) {
+  box.innerHTML = `<div class="hero">
     <h2>${esc(s.itemName)}</h2>
     <div class="sub">${esc(s.itemCode)} · ${esc(s.category || '-')}</div>
     <div class="remain"><span>현재 재고</span><b>${fmt(s.qty)} <small style="font-size:15px">${esc(s.unit || 'EA')}</small></b></div>
@@ -564,10 +581,25 @@ function renderStockCheck(s) {
       <button type="button" class="btn" id="qaIn">입고</button><button type="button" class="btn" id="qaMove">위치이동</button>
     </div>
   </div>`;
-  $('#qaOut').onclick = () => { setMode('out'); addToCart(s); };
-  if ($('#qaIn')) $('#qaIn').onclick = () => { setMode('in'); renderInboundForm({ ...s, curQty: s.qty }); };
-  if ($('#qaMove')) $('#qaMove').onclick = () => { setMode('move'); renderMoveForm(s); };
+  // 팝업에서 눌렀으면 스캔 화면으로 옮겨서 이어서 처리
+  const go = (m, fn) => () => { if (box.id === 'sheetBody') tab('pgScan'); setMode(m); fn(); };
+  $('#qaOut', box).onclick = go('out', () => addToCart(s));
+  $('#qaIn', box).onclick = go('in', () => renderInboundForm({ ...s, curQty: s.qty }));
+  $('#qaMove', box).onclick = go('move', () => renderMoveForm(s));
 }
+// 재고 탭: 화면을 옮기지 않고 팝업으로 보여 준다 (보던 위치·검색어 유지)
+function openSheet(s) {
+  renderStockCheck(s, $('#sheetBody'));
+  $('#sheet').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() {
+  $('#sheet').classList.add('hidden');
+  $('#sheetBody').innerHTML = '';
+  document.body.style.overflow = '';
+}
+$('#sheetX').onclick = closeSheet;
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
 
 // ---------- 모드: QR 위치이동 요청 (사무실 승인 후 실제 이동) ----------
 function renderMoveForm(s) {
@@ -785,11 +817,7 @@ async function loadStock() {
       shut ? fold.add(h.dataset.loc) : fold.delete(h.dataset.loc);
     };
     bindFold(box, '.loc-h', '[data-fold]', setShut, saveFold);
-    $$('[data-i]', box).forEach(el => el.onclick = () => {
-      const s = list[Number(el.dataset.i)];
-      tab('pgScan');
-      handleStockPick(s);
-    });
+    $$('[data-i]', box).forEach(el => el.onclick = () => openSheet(list[Number(el.dataset.i)]));
   } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
 async function loadStockByDate(box) {
@@ -821,7 +849,7 @@ async function loadStockByDate(box) {
       html += itemHtml(s, i, { loc: true });
     });
     box.innerHTML = html;
-    $$('[data-i]', box).forEach(el => el.onclick = () => { const s = list[Number(el.dataset.i)]; tab('pgScan'); handleStockPick(s); });
+    $$('[data-i]', box).forEach(el => el.onclick = () => openSheet(list[Number(el.dataset.i)]));
   } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
 $('#stockQ').addEventListener('input', () => { clearTimeout(stockTimer); stockTimer = setTimeout(loadStock, 300); });
