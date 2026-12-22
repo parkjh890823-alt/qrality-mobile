@@ -71,7 +71,7 @@ function toast(msg, err) {
   d.textContent = msg;
   box.appendChild(d);
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => d.remove(), err ? 3000 : 1500);
+  toast._t = setTimeout(() => d.remove(), err ? Math.max(3000, String(msg).length * 90) : 1500);
 }
 function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (_) {} }
 function beep(ok = true) {
@@ -88,12 +88,53 @@ function beep(ok = true) {
 }
 
 // ---------- RPC 호출 (Supabase 직접 호출 또는 로컬 /api/rpc) ----------
+// 20초 안에 응답이 없으면 끊는다. unsure = 서버에 저장됐는지 알 수 없는 오류
+const RPC_MS = 20000;
+const unsure = (msg) => Object.assign(new Error(msg), { unsure: true });
+async function fetchJson(url, opt, downMsg) {
+  const ac = new AbortController();
+  let late = false;
+  const t = setTimeout(() => { late = true; ac.abort(); }, RPC_MS);
+  try {
+    const res = await fetch(url, { ...opt, signal: ac.signal });
+    const text = await res.text();
+    let body = {};
+    try { body = JSON.parse(text); } catch (_) { if (res.ok) throw new Error('bad json'); }
+    return { res, body };
+  } catch (_) {
+    throw unsure(late ? '응답이 너무 늦습니다. 신호가 잘 잡히는 곳에서 다시 시도하세요.' : downMsg);
+  } finally { clearTimeout(t); }
+}
+// 저장 요청은 번호를 붙여 한 번만 저장되게 한다. 응답을 못 받으면 같은 번호로 1번 더 보내고,
+// 그래도 모르면 번호를 10분간 폰에 기억해 같은 내용으로 다시 보내도 중복되지 않는다 (PC supabaseClient.js createOnce 와 같음)
+const ONCE = new Set(['mobileOutboundBatch', 'mobileInbound', 'mobileMove', 'mobileCount']);
+const onceKept = () => {
+  try { return Object.fromEntries(Object.entries(JSON.parse(store.get('once', '{}'))).filter(([, v]) => Date.now() - v.at < 600000)); } catch (_) { return {}; }
+};
+const onceKeep = (sig, rid) => { const m = onceKept(); if (rid) m[sig] = { rid, at: Date.now() }; else delete m[sig]; store.set('once', JSON.stringify(m)); };
+const newRid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 async function rpc(fn, ...args) {
+  if (!ONCE.has(fn)) return rpcRaw(fn, ...args);
+  const sig = JSON.stringify([fn, args]);
+  const rid = (onceKept()[sig] || {}).rid || newRid();
+  onceKeep(sig, rid);
+  for (let i = 0; ; i++) {
+    try {
+      const r = await rpcRaw('once', rid, fn, args);
+      onceKeep(sig, '');
+      return r;
+    } catch (e) {
+      if (/알 수 없는 기능: once/.test(e.message)) { onceKeep(sig, ''); return rpcRaw(fn, ...args); } // 서버가 아직 옛 버전
+      if (!e.unsure) { onceKeep(sig, ''); throw e; }
+      if (i === 0) { await new Promise(r => setTimeout(r, 1000)); continue; }
+      throw unsure(e.message + ' 10분 안에 같은 내용으로 다시 보내면 중복되지 않습니다.');
+    }
+  }
+}
+async function rpcRaw(fn, ...args) {
   const sb = getSbConfig();
   if (sb.enabled) {
-    let res;
-    try {
-      res = await fetch(sb.url + '/rest/v1/rpc/qrality_rpc', {
+    const { res, body } = await fetchJson(sb.url + '/rest/v1/rpc/qrality_rpc', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -101,11 +142,7 @@ async function rpc(fn, ...args) {
           Authorization: 'Bearer ' + sb.key
         },
         body: JSON.stringify({ p_token: store.get('token') || '', p_fn: fn, p_args: args })
-      });
-    } catch (_) {
-      throw new Error('Supabase 서버에 연결할 수 없습니다. 인터넷 연결과 주소를 확인하세요.');
-    }
-    const body = await res.json().catch(() => ({}));
+      }, 'Supabase 서버에 연결할 수 없습니다. 인터넷 연결과 주소를 확인하세요.');
     if (!res.ok) {
       const msg = String((body && (body.message || body.error)) || '');
       if (msg.startsWith('AUTH_EXPIRED:')) {
@@ -113,22 +150,16 @@ async function rpc(fn, ...args) {
         throw new Error(msg.slice('AUTH_EXPIRED:'.length));
       }
       if (res.status === 401 || res.status === 403) throw new Error('Supabase API Key를 확인하세요.');
-      throw new Error(msg || '오류가 발생했습니다 (' + res.status + ')');
+      throw (res.status >= 500 ? unsure : (m) => new Error(m))(msg || '오류가 발생했습니다 (' + res.status + ')');
     }
     return body;
   }
 
-  let res;
-  try {
-    res = await fetch('/api/rpc', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.get('token') },
-      body: JSON.stringify({ fn, args })
-    });
-  } catch (_) {
-    throw new Error('서버에 연결할 수 없습니다. 로그인 화면에서 Supabase 연결 설정을 확인하세요.');
-  }
-  const body = await res.json().catch(() => ({}));
+  const { res, body } = await fetchJson('/api/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.get('token') },
+    body: JSON.stringify({ fn, args })
+  }, '서버에 연결할 수 없습니다. 로그인 화면에서 Supabase 연결 설정을 확인하세요.');
   if (res.status === 401) { logout(true); throw new Error(body.error || '다시 로그인하세요.'); }
   if (!res.ok) throw new Error(body.error || '오류가 발생했습니다 (' + res.status + ')');
   return body.result;
@@ -786,14 +817,17 @@ function bindFold(box, headSel, allSel, setShut, saveFold) {
   if (all) all.onclick = () => { const shut = anyOpen(); heads.forEach(h => setShut(h, shut)); saveFold(); label(); };
   label();
 }
+let stockSeq = 0; // 늦게 온 이전 검색 결과가 새 결과를 덮지 않게
 async function loadStock() {
+  const seq = ++stockSeq;
   const box = $('#stockList');
   if (!$('#stkMonth').options.length) initStockBar();
   paintStockBar();
   if (!box.innerHTML) box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
-  if (stkMode() === 'date') return loadStockByDate(box);
+  if (stkMode() === 'date') return loadStockByDate(box, seq);
   try {
     const list = await rpc('stockList', $('#stockQ').value);
+    if (seq !== stockSeq) return;
     // 보관위치별로 묶어서 표시 (위치 가나다순, 위치 안은 품명순). 위치 제목을 누르면 접기/펼치기 (폰에 기억)
     const groups = {};
     list.forEach((s, i) => { const k = s.location || '(위치 미지정)'; (groups[k] = groups[k] || []).push(i); });
@@ -818,13 +852,13 @@ async function loadStock() {
     };
     bindFold(box, '.loc-h', '[data-fold]', setShut, saveFold);
     $$('[data-i]', box).forEach(el => el.onclick = () => openSheet(list[Number(el.dataset.i)]));
-  } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
+  } catch (err) { if (seq === stockSeq) box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
-async function loadStockByDate(box) {
+async function loadStockByDate(box, seq) {
   const month = stkMonth();
   try {
     let list = await rpc('stockList', $('#stockQ').value, { month });
-    if (stkMode() !== 'date' || stkMonth() !== month) return; // 그새 바뀜
+    if (seq !== stockSeq || stkMode() !== 'date' || stkMonth() !== month) return; // 그새 바뀜
     // 서버가 옛 버전이어도 맞게: 이 폰에서도 월로 거르고 입고일 최신순
     list = list.filter(s => month === 'all' || String(s.date || '').startsWith(month))
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.itemName).localeCompare(String(b.itemName), 'ko'));
@@ -850,19 +884,22 @@ async function loadStockByDate(box) {
     });
     box.innerHTML = html;
     $$('[data-i]', box).forEach(el => el.onclick = () => openSheet(list[Number(el.dataset.i)]));
-  } catch (err) { box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
+  } catch (err) { if (seq === stockSeq) box.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; }
 }
 $('#stockQ').addEventListener('input', () => { clearTimeout(stockTimer); stockTimer = setTimeout(loadStock, 300); });
 let mineTimer = null;
 $('#mineQ').addEventListener('input', () => { clearTimeout(mineTimer); mineTimer = setTimeout(loadMine, 400); });
 
 // ---------- 내 기록 탭 (출고 · 입고 · 실사 통합 표시) ----------
+let mineSeq = 0;
 async function loadMine() {
+  const seq = ++mineSeq;
   const box = $('#mineList');
   box.innerHTML = '<div class="empty"><span class="spin"></span>불러오는 중</div>';
   try {
     const mq = $('#mineQ').value.trim();
     const list = await rpc('myRecent', { q: mq });
+    if (seq !== mineSeq) return;
     // 확인할 것 먼저: 반려 → 승인 대기 → 처리 완료(한 줄). 줄을 누르면 상세가 펼쳐진다
     const KIND = { outbound: '출고', inbound: '입고', moves: '이동', counts: '실사' };
     const md = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${Number(m[1])}/${Number(m[2])}` : (d || ''); };
