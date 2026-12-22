@@ -1332,3 +1332,47 @@ div.loc-h {
   border-top: 1px solid var(--line);
   border-bottom: 0
 }
+
+/* 재고 탭 팝업 (아래에서 올라옴) */
+#sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(15, 23, 42, .45)
+}
+
+.sheet-p {
+  width: 100%;
+  max-width: 560px;
+  max-height: 88%;
+  overflow: auto;
+  background: #fff;
+  border-radius: 16px 16px 0 0;
+  padding: 4px 14px calc(14px + var(--safe-b));
+  animation: sheetUp .18s ease-out
+}
+
+.sheet-t {
+  display: flex;
+  justify-content: space-between;
+  align-items: center
+}
+
+.sheet-t .link {
+  min-height: 44px;
+  padding: 0 6px
+}
+
+.sheet-p .hero {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  overflow-wrap: anywhere
+}
+
+@keyframes sheetUp {
+  from { transform: translateY(30px); opacity: 0 }
+}
