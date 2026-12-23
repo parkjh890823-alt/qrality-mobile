@@ -12,7 +12,7 @@
   <link rel="icon" href="icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <title>오희마블 재고관리</title>
-  <link rel="stylesheet" href="style.css?v=20261222i" />
+  <link rel="stylesheet" href="style.css?v=20261223a" />
 </head>
 
 <body>
@@ -48,6 +48,7 @@
   <section id="scrApp" class="scr hidden">
     <header class="top">
       <b id="pgTitle">QR 스캔</b>
+      <button type="button" id="mineChip" class="mine-chip hidden" role="status"></button>
       <div class="who"><b id="uName">-</b><span id="uRole"></span>
         <button id="btnLogout" class="link" type="button" aria-label="로그아웃"><svg viewBox="0 0 24 24"><path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2M9 12h12M18 9l3 3-3 3" /></svg></button>
       </div>
@@ -139,7 +140,7 @@
       <button data-tab="pgMine"><svg viewBox="0 0 24 24">
           <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
           <path d="M3 3v5h5M12 7v5l3 2" />
-        </svg>내 기록</button>
+        </svg>내 기록<span id="mineCnt" class="tab-cnt hidden"></span></button>
     </nav>
   </section>
 
@@ -155,7 +156,7 @@
   <canvas id="cv" hidden></canvas>
   <script src="config.js"></script>
   <script src="vendor/jsQR.js"></script>
-  <script src="app.js?v=20261222j"></script>
+  <script src="app.js?v=20261223a"></script>
 </body>
 
 </html>
