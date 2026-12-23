@@ -1507,3 +1507,13 @@ div.loc-h {
   flex: none;
   white-space: nowrap
 }
+
+/* 승인·반려 결과: 상단바 빈 곳의 작은 표시 + 내 기록 탭 숫자 (2026-12-23) */
+.top #pgTitle{white-space:nowrap}
+.mine-chip{flex:none;margin:0 6px 0 auto;border:0;border-radius:99px;padding:4px 10px;font-size:12.5px;font-weight:700;white-space:nowrap;background:var(--green-soft);color:var(--green)}
+.mine-chip.no{background:var(--red-soft);color:var(--red)}
+.who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who span,.who .link{flex:none;white-space:nowrap}
+.tabs button{position:relative}
+.tab-cnt{position:absolute;top:3px;left:calc(50% + 7px);min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:var(--green);color:#fff;font-size:10.5px;font-weight:700;line-height:17px;text-align:center}
+.tab-cnt.no{background:var(--red)}
