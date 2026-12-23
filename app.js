@@ -122,9 +122,10 @@ async function rpc(fn, ...args) {
     try {
       const r = await rpcRaw('once', rid, fn, args);
       onceKeep(sig, '');
+      checkMine(true); // 방금 보낸 요청의 승인 결과를 기다리기 시작
       return r;
     } catch (e) {
-      if (/알 수 없는 기능: once/.test(e.message)) { onceKeep(sig, ''); return rpcRaw(fn, ...args); } // 서버가 아직 옛 버전
+      if (/알 수 없는 기능: once/.test(e.message)) { onceKeep(sig, ''); const r = await rpcRaw(fn, ...args); checkMine(true); return r; } // 서버가 아직 옛 버전
       if (!e.unsure) { onceKeep(sig, ''); throw e; }
       if (i === 0) { await new Promise(r => setTimeout(r, 1000)); continue; }
       throw unsure(e.message + ' 10분 안에 같은 내용으로 다시 보내면 중복되지 않습니다.');
@@ -284,6 +285,8 @@ function enterApp() {
   });
   tab('pgScan');
   setMode('out');
+  drawMineBadge();
+  checkMine(true);
 }
 function logout(silent) {
   camWanted = false;
@@ -890,6 +893,74 @@ $('#stockQ').addEventListener('input', () => { clearTimeout(stockTimer); stockTi
 let mineTimer = null;
 $('#mineQ').addEventListener('input', () => { clearTimeout(mineTimer); mineTimer = setTimeout(loadMine, 400); });
 
+// ---------- 승인·반려 결과 알림 ----------
+// 승인 대기 중인 내 요청이 있을 때만 8초마다 확인한다(바뀐 게 있을 때만 목록을 받음 — 전송량 절약).
+// 화면을 가리지 않게 상단바 빈 곳에 잠깐 + [내 기록] 탭에 숫자(내 기록을 열면 지워짐)
+const MINE_MS = 8000;
+let mineBusy = false, mineAgain = false, mineRev = null, chipTimer = null;
+const watchGet = () => {
+  let w = null;
+  try { w = JSON.parse(store.get('mineWatch', 'null')); } catch (_) {}
+  return w && META && w.who === META.user.loginId ? w : null;
+};
+const watchSet = (w) => store.set('mineWatch', JSON.stringify(w));
+/** 받은 기록을 이전 대기 목록과 비교. 새로 승인·반려된 건수를 돌려준다 */
+function noteMine(list) {
+  const old = watchGet() || { pend: [], ok: 0, no: 0 };
+  const now = new Map(list.map(r => [r._col + '|' + r.id, r.review]));
+  let ok = 0, no = 0;
+  old.pend.forEach(k => { const v = now.get(k); if (v === 'approved' || v === 'edited') ok++; else if (v === 'rejected') no++; });
+  watchSet({ who: META.user.loginId, pend: [...now].filter(([, v]) => v === 'pending').map(([k]) => k), ok: old.ok + ok, no: old.no + no });
+  return { ok, no };
+}
+function drawMineBadge() {
+  const w = watchGet() || { ok: 0, no: 0 }, n = w.ok + w.no, b = $('#mineCnt');
+  b.textContent = n > 99 ? '99+' : n;
+  b.className = 'tab-cnt' + (w.no ? ' no' : '') + (n ? '' : ' hidden');
+  b.setAttribute('aria-label', [w.ok && `승인 ${w.ok}건`, w.no && `반려 ${w.no}건`].filter(Boolean).join(', '));
+}
+function clearMineBadge() { const w = watchGet(); if (w) watchSet({ ...w, ok: 0, no: 0 }); drawMineBadge(); }
+function showMineChip({ ok, no }) {
+  const c = $('#mineChip');
+  c.textContent = no ? `반려 ${no}건${ok ? ` · 승인 ${ok}` : ''}` : (ok > 1 ? `✓ 승인 ${ok}건` : '✓ 승인됨');
+  c.className = 'mine-chip' + (no ? ' no' : '');
+  clearTimeout(chipTimer);
+  chipTimer = setTimeout(() => c.classList.add('hidden'), no ? 8000 : 5000);
+  vibrate(40);
+}
+async function checkMine(force = false) {
+  if (!META || document.hidden) return;
+  if (mineBusy) { mineAgain = mineAgain || force; return; }
+  const w = watchGet();
+  if (!force && w && !w.pend.length) return;
+  mineBusy = true;
+  try {
+    const rev = await rpcRaw('rev');
+    if (force || rev !== mineRev) {
+      const list = await rpcRaw('myRecent', {});
+      if (!META) return;
+      const r = noteMine(list);
+      mineRev = rev;
+      drawMineBadge();
+      if (r.ok || r.no) {
+        showMineChip(r);
+        // 내 기록을 보고 있으면 목록도 새로 고침 (펼쳐 보거나 입력 중이면 그대로 둠)
+        if (!$('#pgMine').classList.contains('hidden') && !$('#mineQ').value.trim() && !$('#mineList .resub-form, #mineList .mr-d:not(.hidden)')) {
+          const y = window.scrollY;
+          await loadMine();
+          window.scrollTo(0, y);
+        }
+      }
+    }
+  } catch (_) { /* 신호가 끊기면 다음 차례에 다시 확인 */ } finally {
+    mineBusy = false;
+    if (mineAgain) { mineAgain = false; checkMine(true); }
+  }
+}
+setInterval(checkMine, MINE_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkMine(); });
+$('#mineChip').onclick = () => { $('#mineChip').classList.add('hidden'); tab('pgMine'); };
+
 // ---------- 내 기록 탭 (출고 · 입고 · 실사 통합 표시) ----------
 let mineSeq = 0;
 async function loadMine() {
@@ -900,6 +971,7 @@ async function loadMine() {
     const mq = $('#mineQ').value.trim();
     const list = await rpc('myRecent', { q: mq });
     if (seq !== mineSeq) return;
+    if (!mq) { noteMine(list); clearMineBadge(); } // 여기서 직접 보므로 표시를 지움
     // 확인할 것 먼저: 반려 → 승인 대기 → 처리 완료(한 줄). 줄을 누르면 상세가 펼쳐진다
     const KIND = { outbound: '출고', inbound: '입고', moves: '이동', counts: '실사' };
     const md = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${Number(m[1])}/${Number(m[2])}` : (d || ''); };
@@ -987,7 +1059,7 @@ async function loadMine() {
         const q = num(f.querySelector('.rs-qty').value);
         if (q <= 0) return toast('수량을 확인하세요', true);
         ev.target.disabled = true;
-        try { await rpc('mobileResubmit', col, id, msg, q); toast('재승인 요청을 보냈습니다'); loadMine(); }
+        try { await rpc('mobileResubmit', col, id, msg, q); toast('재승인 요청을 보냈습니다'); await loadMine(); checkMine(true); }
         catch (err) { toast(err.message, true); ev.target.disabled = false; }
       };
     });
